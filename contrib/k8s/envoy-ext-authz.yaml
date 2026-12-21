@@ -1,0 +1,24 @@
+# Envoy / Istio External Authorization (HTTP ext_authz) -> AgentMirage Verdict Port (8081)
+# Fail-open (failure_mode_allow: true) ensures a brief AgentMirage restart never causes downtime.
+http_filters:
+  - name: envoy.filters.http.ext_authz
+    typed_config:
+      "@type": type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthz
+      failure_mode_allow: true
+      http_service:
+        server_uri:
+          uri: http://agentmirage.security.svc.cluster.local:8081
+          cluster: agentmirage_verdict
+          timeout: 0.25s
+        path_prefix: /verdict
+        authorization_request:
+          headers_to_add:
+            - key: x-forwarded-uri
+              value: "%REQ(:PATH)%"
+            - key: x-forwarded-method
+              value: "%REQ(:METHOD)%"
+            - key: x-forwarded-host
+              value: "%REQ(:AUTHORITY)%"
+  - name: envoy.filters.http.router
+    typed_config:
+      "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router

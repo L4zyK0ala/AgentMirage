@@ -12,6 +12,8 @@ shared address (many unrelated clients behind it, never blocked) are not.
 
 from __future__ import annotations
 
+import hashlib
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -19,6 +21,17 @@ from typing import Any, Callable, Iterable
 
 FILE_NAME = "blocklist.json"
 FORMATS = ("txt", "nginx", "json")
+
+
+def _ip_version(ip: str) -> int | None:
+    try:
+        return ipaddress.ip_address(ip).version
+    except ValueError:
+        return None
+
+
+def etag_for(text: str) -> str:
+    return '"' + hashlib.sha256(text.encode("utf-8")).hexdigest()[:20] + '"'
 
 
 def collect(states: Iterable[tuple[str, Any]], manual: dict[str, float], categories: list[str], now: float,
@@ -63,14 +76,30 @@ def load(path: Path) -> dict[str, Any]:
     return {"mode": None, "generated": None, "blocked": []}
 
 
-def render(doc: dict[str, Any], fmt: str, now: float) -> str:
-    """The feed in one of FORMATS. Expired entries are dropped (the file may be up to half a minute old). In observe
-    mode the text formats list nothing: a device that enforces the feed would otherwise block what the sensor only
-    watches. The JSON format always lists everything, with the mode, for scripts that decide for themselves."""
-    live = [e for e in doc["blocked"] if e.get("until", 0) > now]
+def render(doc: dict[str, Any], fmt: str, now: float, *, family: int | None = None,
+           categories: Iterable[str] | None = None, source: str = "") -> str:
+    """The feed in one of FORMATS. Expired entries are dropped (the file may be up to half a minute old).
+
+    Optional filters:
+    * ``family``: ``4`` (IPv4 only) or ``6`` (IPv6 only) for firewalls/WAFs that require separate lists.
+    * ``categories``: limit to specific categories (e.g. ``{"ai_framework", "attacker"}``).
+    * ``source``: ``"score"`` or ``"console"``.
+
+    In observe mode the text formats list nothing: a device that enforces the feed would otherwise block what the
+    sensor only watches. The JSON format always lists everything, with the mode, for scripts that decide for themselves.
+    """
+    cats = {c.strip() for c in categories if c.strip()} if categories else None
+    live = [
+        e for e in doc["blocked"]
+        if e.get("until", 0) > now
+        and (family is None or _ip_version(e.get("ip", "")) == family)
+        and (cats is None or (e.get("category") or "") in cats)
+        and (not source or e.get("source") == source)
+    ]
     if fmt == "json":
         return json.dumps({**doc, "blocked": live}, indent=1) + "\n"
-    head = f"# AgentMirage blocked addresses, mode={doc.get('mode')}, {len(live)} entries\n"
+    scope = f", ipv{family}" if family in (4, 6) else ""
+    head = f"# AgentMirage blocked addresses, mode={doc.get('mode')}{scope}, {len(live)} entries\n"
     if doc.get("mode") != "block":
         return head + "# the sensor is in observe mode: nothing to enforce\n"
     if fmt == "nginx":

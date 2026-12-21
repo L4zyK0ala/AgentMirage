@@ -204,10 +204,17 @@ Haritadaki ülke sınırları Natural Earth'ten (public domain, `tools/build_wor
   (`syslog:`) üzerinden ya da `AGENTMIRAGE_SYSLOG_HOST`, `AGENTMIRAGE_SYSLOG_PORT`,
   `AGENTMIRAGE_SYSLOG_PROTO`, `AGENTMIRAGE_SYSLOG_FORMAT` ve `AGENTMIRAGE_SYSLOG_MIN_LEVEL` ortam
   değişkenleriyle yapılandırılabilir.
-* **Engelli IP akışları:** konsol küresel olarak engellenen adresleri `/feed/blocked.txt` (FortiGate,
-  Palo Alto EDL, pfSense/OPNsense, HAProxy), `/feed/blocked.nginx` (`geo` dosyası) ve
-  `/feed/blocked.json` (AWS WAF / Cloudflare betikleri) uç noktalarından sunar; isteğe bağlı olarak
-  `AGENTMIRAGE_FEED_TOKEN` ile korunabilir.
+* **Engelli IP akışları:** konsol küresel olarak engellenen adresleri `/feed/blocked.txt` (ayrı
+  IPv4/IPv6 için `/feed/blocked-v4.txt`, `/feed/blocked-v6.txt`, `?category=` filtresi ve
+  `ETag`/`304` desteğiyle) FortiGate, Palo Alto EDL, pfSense/OPNsense, `nftables` ve HAProxy için;
+  `/feed/blocked.nginx` (`geo` dosyası) ve `/feed/blocked.json` (AWS WAF / Cloudflare betikleri)
+  uç noktalarından sunar; isteğe bağlı olarak `AGENTMIRAGE_FEED_TOKEN` ile korunabilir.
+* **Anlık engelleme webhook'u:** **Ayarlar ve SIEM** sayfasından yapılandırılarak `ip.blocked` /
+  `ip.unblocked` olaylarında HMAC-SHA256 imzalı anlık JSON `POST` gönderir (Cloudflare, AWS WAF,
+  firewall API, n8n / Shuffle SOAR).
+* **Ürün bazlı adım adım entegrasyon rehberi ve betikler:** FortiGate, Palo Alto, pfSense/OPNsense,
+  Cloudflare, AWS WAF, HAProxy, nginx, Kubernetes NGINX Ingress / Envoy, `nftables` ve Wazuh için
+  [docs/INTEGRATION.md](docs/INTEGRATION.md#step-by-step-product-playbooks) ve [`contrib/`](contrib/) klasörüne bakın.
 * **OWASP kapsamı:** kuralların OWASP Top 10:2025, API Security Top 10:2023 ve Automated Threats
   (OAT) eşleştirmesi için [docs/OWASP.md](docs/OWASP.md) dosyasına bakın.
 

@@ -26,7 +26,7 @@ from urllib.parse import urlencode
 
 from aiohttp import web
 
-from . import blocklist, bots, catalog, env, feeds, game_page, notify, pages, settings, store, syslog_out
+from . import blocklist, bots, catalog, env, feeds, game_page, notify, pages, settings, store, syslog_out, webhook
 from .engine import Rules
 from .i18n import t
 from .store import connect, soc, summary
@@ -356,6 +356,12 @@ def make_app(db_path: str, mode: str, config_path: str | None = None, background
                     None, lambda: syslog_out.SyslogSender().send_test(cfg))
                 msg = detail if ok else "!" + detail
                 raise web.HTTPSeeOther(back + ("&" if "?" in back else "?") + urlencode({"msg": msg}))
+            if do == "webhook_test":
+                wcfg = webhook.WebhookConfig.from_dict(eff["webhook_cfg"])
+                ok, detail = await asyncio.get_running_loop().run_in_executor(
+                    None, lambda: webhook.WebhookSender.send_test(wcfg))
+                msg = detail if ok else "!" + detail
+                raise web.HTTPSeeOther(back + ("&" if "?" in back else "?") + urlencode({"msg": msg}))
             if do == "telegram_now":
                 text = db_read(lambda db: notify.daily_text(db, notify.yesterday(time.time()), eff["mode"],
                                                             feeds.digest_line(feeds_path)))
@@ -373,6 +379,13 @@ def make_app(db_path: str, mode: str, config_path: str | None = None, background
                 msg = "!" + str(exc)
             else:
                 st.save(settings_path)
+                wcfg = webhook.WebhookConfig.from_dict(eff["webhook_cfg"])
+                if wcfg.enabled and do in ("block", "unblock"):
+                    ip_val = str(form.get("value", "")).strip()
+                    ev_name = "ip.blocked" if do == "block" else "ip.unblocked"
+                    extra = {"until": int(st.blocks.get(ip_val, 0)), "category": "manual", "source": "console"} if do == "block" else {"source": "console"}
+                    body = webhook.build_payload(ev_name, ip=ip_val, **extra)
+                    asyncio.get_running_loop().run_in_executor(None, lambda: webhook.post_once(wcfg, ev_name, body))
         sep = "&" if "?" in back else "?"
         raise web.HTTPSeeOther(back + sep + urlencode({"msg": msg}))
 
@@ -382,7 +395,12 @@ def make_app(db_path: str, mode: str, config_path: str | None = None, background
     feed_token = env("FEED_TOKEN")
 
     async def feed(request: web.Request) -> web.Response:
-        """The blocked addresses (blocklist.py) for a load balancer, WAF or firewall to pull."""
+        """The blocked addresses (blocklist.py) for a load balancer, WAF or firewall to pull.
+
+        Supports ``/feed/blocked.{fmt}``, ``/feed/blocked-v4.{fmt}`` and ``/feed/blocked-v6.{fmt}``,
+        optional ``?category=ai_framework,attacker``, ``?source=score|console``, ``?family=4|6``,
+        and ``ETag`` / ``If-None-Match`` (304 Not Modified) for low-overhead polling.
+        """
         fmt = request.match_info["fmt"]
         if fmt not in blocklist.FORMATS:
             raise web.HTTPNotFound()
@@ -390,10 +408,20 @@ def make_app(db_path: str, mode: str, config_path: str | None = None, background
             given = request.headers.get("Authorization", "").removeprefix("Bearer ").strip() or request.query.get("token", "")
             if not hmac.compare_digest(given.encode(), feed_token.encode()):
                 return web.Response(status=401, text="token required\n", headers={"WWW-Authenticate": "Bearer"})
+        fam_s = request.match_info.get("fam") or request.query.get("family", "")
+        family = int(fam_s) if fam_s in ("4", "6") else None
+        cats = [c for c in request.query.get("category", "").split(",") if c.strip()] or None
+        source = request.query.get("source", "").strip()
+        if source not in ("", "score", "console"):
+            source = ""
         doc = blocklist.load(data_dir / blocklist.FILE_NAME)
+        body = blocklist.render(doc, fmt, time.time(), family=family, categories=cats, source=source)
+        etag = blocklist.etag_for(body)
+        if request.headers.get("If-None-Match") == etag:
+            return web.Response(status=304, headers={"ETag": etag, "Cache-Control": "no-cache"})
         ctype = "application/json" if fmt == "json" else "text/plain"
-        return web.Response(text=blocklist.render(doc, fmt, time.time()), content_type=ctype,
-                            headers={"Cache-Control": "no-store"})
+        return web.Response(text=body, content_type=ctype,
+                            headers={"ETag": etag, "Cache-Control": "no-cache"})
 
     async def healthz(_: web.Request) -> web.Response:
         return web.Response(text="ok\n")
@@ -419,6 +447,7 @@ def make_app(db_path: str, mode: str, config_path: str | None = None, background
     app.router.add_get("/events/export.{fmt}", events_export)
     app.router.add_get("/api/summary", api)
     app.router.add_get("/feed/blocked.{fmt}", feed)
+    app.router.add_get("/feed/blocked-v{fam:4|6}.{fmt}", feed)
     app.router.add_get("/healthz", healthz)
     return app
 
@@ -589,6 +618,21 @@ def apply_action(do: str, form, st: settings.Settings, eff: dict[str, Any], conf
         st.note("syslog", f"{proto}://{host}:{port} ({fmt}, {min_level}+)", who, now)
         return t(f"Syslog export saved ({fmt.upper()} over {proto.upper()} to {host}:{port}). Applies within 15 s.",
                  f"Syslog dışa aktarımı kaydedildi ({host}:{port}, {proto.upper()}/{fmt.upper()}). 15 sn içinde uygulanır.")
+    if do == "webhook":
+        url = str(form.get("url", "")).strip()[:512]
+        if not url or value == "off":
+            st.webhook = {"url": "", "secret": ""}
+            st.note("webhook", "off", who, now)
+            return t("Webhook disabled.", "Webhook kapatıldı.")
+        if not url.startswith(("http://", "https://")):
+            raise ValueError(t("Webhook URL must start with http:// or https://.",
+                               "Webhook adresi http:// veya https:// ile başlamalı."))
+        secret = str(form.get("secret", "")).strip()[:256]
+        if not secret and st.webhook.get("url") == url:
+            secret = str(st.webhook.get("secret") or "")
+        st.webhook = {"url": url, "secret": secret}
+        st.note("webhook", url, who, now)
+        return t("Webhook saved. Applies within 15 s.", "Webhook kaydedildi. 15 sn içinde uygulanır.")
     raise ValueError(t("Unknown action.", "Bilinmeyen işlem."))
 
 

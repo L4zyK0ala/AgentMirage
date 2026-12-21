@@ -199,10 +199,17 @@ The map uses country outlines from Natural Earth (public domain; `tools/build_wo
   live from **Settings & SIEM** (including a *Send test event* button), in YAML (`syslog:`), or via
   `AGENTMIRAGE_SYSLOG_HOST`, `AGENTMIRAGE_SYSLOG_PORT`, `AGENTMIRAGE_SYSLOG_PROTO`,
   `AGENTMIRAGE_SYSLOG_FORMAT` and `AGENTMIRAGE_SYSLOG_MIN_LEVEL`.
-* **Blocked IP feeds:** the console serves active global blocks at `/feed/blocked.txt` (FortiGate,
-  Palo Alto EDL, pfSense/OPNsense, HAProxy), `/feed/blocked.nginx` (`geo` include) and
-  `/feed/blocked.json` (AWS WAF / Cloudflare scripts), optionally protected with
-  `AGENTMIRAGE_FEED_TOKEN`.
+* **Blocked IP feeds:** the console serves active global blocks at `/feed/blocked.txt` (and
+  IPv4/IPv6-only `/feed/blocked-v4.txt`, `/feed/blocked-v6.txt`, with `?category=` filtering and
+  `ETag`/`304` support) for FortiGate, Palo Alto EDL, pfSense/OPNsense, `nftables` and HAProxy,
+  `/feed/blocked.nginx` for nginx `geo`, and `/feed/blocked.json` for AWS WAF / Cloudflare scripts;
+  optionally protected with `AGENTMIRAGE_FEED_TOKEN`.
+* **Active response webhook:** pushes an immediate HMAC-SHA256 signed JSON `POST` (`ip.blocked` /
+  `ip.unblocked`) from **Settings & SIEM** for instant Cloudflare, AWS WAF, firewall API or SOAR
+  (n8n / Shuffle) automation.
+* **Step-by-step product playbooks & scripts:** see [docs/INTEGRATION.md](docs/INTEGRATION.md#step-by-step-product-playbooks)
+  and [`contrib/`](contrib/) for FortiGate, Palo Alto, pfSense/OPNsense, Cloudflare, AWS WAF,
+  HAProxy, nginx, Kubernetes NGINX Ingress / Envoy, `nftables` and Wazuh.
 * **OWASP coverage:** see [docs/OWASP.md](docs/OWASP.md) for the rule mapping to OWASP Top 10:2025,
   API Security Top 10:2023 and Automated Threats (OAT).
 

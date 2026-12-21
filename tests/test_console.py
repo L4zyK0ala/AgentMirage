@@ -273,7 +273,8 @@ class Feed(Console):
     async def get_application(self):
         app = await super().get_application()
         from agentmirage import blocklist
-        doc = blocklist.collect([], {"198.51.100.9": time.time() + 3600}, ["manual"], time.time(), "block", lambda ip: False)
+        doc = blocklist.collect([], {"198.51.100.9": time.time() + 3600, "2001:db8::9": time.time() + 3600},
+                                ["manual"], time.time(), "block", lambda ip: False)
         blocklist.write(Path(self.db).parent / blocklist.FILE_NAME, doc)
         return app
 
@@ -281,6 +282,19 @@ class Feed(Console):
         r = await self.get("/feed/blocked.txt")
         self.assertEqual(r.status, 200)
         self.assertIn("198.51.100.9\n", await r.text())
+        etag = r.headers["ETag"]
+        r304 = await self.client.get("/feed/blocked.txt", headers={"Host": HOST, "If-None-Match": etag})
+        self.assertEqual(r304.status, 304)
+
+        v4 = await (await self.get("/feed/blocked-v4.txt")).text()
+        self.assertIn("198.51.100.9\n", v4)
+        self.assertNotIn("2001:db8::9", v4)
+        v6 = await (await self.get("/feed/blocked-v6.txt")).text()
+        self.assertIn("2001:db8::9\n", v6)
+        self.assertNotIn("198.51.100.9", v6)
+        cat_miss = await (await self.get("/feed/blocked.txt?category=ai_framework")).text()
+        self.assertNotIn("198.51.100.9", cat_miss)
+
         self.assertIn("198.51.100.9 1;", await (await self.get("/feed/blocked.nginx")).text())
         self.assertEqual((await (await self.get("/feed/blocked.json")).json())["blocked"][0]["source"], "console")
         self.assertEqual((await self.get("/feed/blocked.xml")).status, 404)
@@ -373,3 +387,16 @@ class LogSearchAndSyslogSettings(Console):
         r_off = await self.post({"do": "syslog", "value": "off", "token": tok, "back": "/settings"})
         self.assertEqual(r_off.status, 303)
         self.assertEqual(self.stored()["syslog"]["host"], "")
+
+        # Save and disable Webhook from /settings (secret must not be echoed in HTML)
+        r_wh = await self.post({"do": "webhook", "url": "https://soar.example/hook", "secret": "wh-secret-999",
+                                "token": tok, "back": "/settings"})
+        self.assertEqual(r_wh.status, 303)
+        self.assertEqual(self.stored()["webhook"]["url"], "https://soar.example/hook")
+        self.assertEqual(self.stored()["webhook"]["secret"], "wh-secret-999")
+        settings_html = await (await self.get("/settings")).text()
+        self.assertIn("https://soar.example/hook", settings_html)
+        self.assertNotIn("wh-secret-999", settings_html)
+        r_wh_off = await self.post({"do": "webhook", "value": "off", "token": tok, "back": "/settings"})
+        self.assertEqual(r_wh_off.status, 303)
+        self.assertEqual(self.stored()["webhook"]["url"], "")

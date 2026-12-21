@@ -787,8 +787,36 @@ def settings_page(ctx: Ctx, eff: dict[str, Any], blocks: dict[str, float], histo
             "SIEM ayrıştırıcıları için CEF; Logstash/Vector/Fluent Bit için JSON önerilir.") + "</p>"
     )
 
+    # -- Outbound Webhook panel (push-based active blocking)
+    wh = eff.get("webhook") or {"url": "", "has_secret": False}
+    wh_on = bool(eff.get("webhook_enabled"))
+    wh_chip = (f"<span class='chip on'>{t('active', 'etkin')}"
+               + (f" · HMAC" if wh.get("has_secret") else "") + "</span>"
+               if wh_on else f"<span class='chip off'>{t('disabled', 'kapalı')}</span>")
+    wh_hidden = "".join(f'<input type="hidden" name="{k}" value="{_e(v)}">'
+                        for k, v in (("do", "webhook"), ("token", ctx.token), ("back", ctx.here())))
+    wh_form = (
+        f"<div class='body rowact' style='justify-content:space-between'>{wh_chip}"
+        + (f"<div class='rowact'>{form(ctx, 'webhook_test', t('Send test webhook', 'Test webhook gönder'), cls='btn small')}"
+           f"{form(ctx, 'webhook', t('Disable', 'Kapat'), fields={'value': 'off'}, cls='btn small danger')}</div>" if wh_on else "")
+        + "</div>"
+        + f"<form method='post' action='/action' class='body'>{wh_hidden}<div class='form-grid'>"
+        + f"<div class='field' style='grid-column:span 2'><label>{t('Webhook URL', 'Webhook adresi')}</label>"
+        + f"<input type='text' name='url' value='{_e(wh['url'])}' placeholder='https://soar.example/hooks/agentmirage'></div>"
+        + f"<div class='field'><label>{t('HMAC secret (optional)', 'HMAC anahtarı (isteğe bağlı)')}</label>"
+        + f"<input type='text' name='secret' value='' placeholder='{_e(t('kept if left empty', 'boş bırakılırsa korunur') if wh.get('has_secret') else t('signing secret', 'imza anahtarı'))}'></div>"
+        + f"<div class='field'><button class='btn primary' type='submit'>{t('Save Webhook', 'Webhook Kaydet')}</button></div>"
+        + "</div></form>"
+        + "<p class='note'>" + t(
+            "Pushes a signed JSON POST (X-AgentMirage-Signature: sha256=...) immediately on ip.blocked and ip.unblocked "
+            "for instant Cloudflare, AWS WAF, firewall API, or SOAR (n8n / Shuffle) automation.",
+            "Bir IP engellendiğinde (ip.blocked) veya engeli kalktığında (ip.unblocked) imzalı JSON POST gönderir "
+            "(X-AgentMirage-Signature: sha256=...). Cloudflare, AWS WAF, firewall API veya SOAR (n8n / Shuffle) için.") + "</p>"
+    )
+
     body = f"""<div class="grid">{_panel(t("Mode", "Mod"), mode, "c6", "")}{_panel("Telegram", tg, "c6", "")}</div>
 <div class="grid">{_panel(t("Syslog / SIEM export", "Syslog / SIEM dışa aktarımı"), sl_form, "c12", t("UDP/TCP · CEF / RFC 5424 / JSON", "UDP/TCP · CEF / RFC 5424 / JSON"))}</div>
+<div class="grid">{_panel(t("Active response webhook", "Anlık engelleme webhook'u"), wh_form, "c12", t("HTTP POST · HMAC-SHA256", "HTTP POST · HMAC-SHA256"))}</div>
 <div class="grid">{_panel(t("Allow list", "İzin listesi"), allow, "c6", "")}{_panel(t("Blocked by hand", "Elle engellenenler"), blocked, "c6", "")}</div>
 <div class="grid">{_panel(t("Change history", "Değişiklik geçmişi"), hist, "c12", t("last 50", "son 50"))}</div>"""
     return shell(ctx, "settings", t("Settings & SIEM", "Ayarlar ve SIEM"),

@@ -1,0 +1,29 @@
+<!-- AgentMirage detection rules for Wazuh (/var/ossec/etc/rules/agentmirage_rules.xml) -->
+<!-- Pair with Wazuh Active Response (e.g. firewall-drop) on rule IDs 100910-100912. -->
+<group name="agentmirage,web,waf,">
+  <rule id="100900" level="3">
+    <decoded_as>agentmirage</decoded_as>
+    <description>AgentMirage: WAF event recorded.</description>
+  </rule>
+
+  <rule id="100905" level="7">
+    <if_sid>100900</if_sid>
+    <field name="action">trapped</field>
+    <description>AgentMirage: client $(srcip) triggered deception trap ($(agentmirage.rule)) on $(dstuser).</description>
+    <group>recon,deception,</group>
+  </rule>
+
+  <rule id="100910" level="10">
+    <if_sid>100900</if_sid>
+    <field name="action">blocked</field>
+    <description>AgentMirage: blocked client $(srcip) ($(agentmirage.category) / $(agentmirage.rule)) on $(dstuser).</description>
+    <group>attack,waf_block,</group>
+  </rule>
+
+  <rule id="100912" level="12">
+    <if_sid>100910</if_sid>
+    <field name="agentmirage.category">^ai_framework$</field>
+    <description>AgentMirage: AI attack framework detected and blocked from $(srcip) ($(agentmirage.rule)) on $(dstuser).</description>
+    <group>attack,ai_framework,waf_block,</group>
+  </rule>
+</group>

@@ -29,6 +29,7 @@ from typing import Any
 
 from .bots import POLICIES
 from .syslog_out import SyslogConfig
+from .webhook import WebhookConfig
 
 FILE_NAME = "settings.json"
 HISTORY = 200
@@ -46,6 +47,7 @@ class Settings:
     game: bool = False
     signatures: list[dict[str, Any]] = field(default_factory=list)
     syslog: dict[str, Any] = field(default_factory=dict)
+    webhook: dict[str, Any] = field(default_factory=dict)
     history: list[dict[str, Any]] = field(default_factory=list)
 
     @staticmethod
@@ -144,6 +146,9 @@ def effective(base_mode: str, config: dict[str, Any], s: Settings) -> dict[str, 
         }
     base_syslog = SyslogConfig.from_env(SyslogConfig.from_dict(config.get("syslog")))
     eff_syslog = SyslogConfig.from_dict(s.syslog) if s.syslog else base_syslog
+    base_wh = WebhookConfig.from_env(WebhookConfig.from_dict(config.get("webhook")))
+    eff_wh = WebhookConfig.from_dict(s.webhook) if s.webhook else base_wh
     return {"mode": s.mode if s.mode in ("observe", "block") else base_mode, "base_mode": base_mode,
             "allow_base": [str(x) for x in config.get("allow_ips") or []], "allow_extra": list(s.allow_ips),
-            "sites": sites, "syslog": eff_syslog.to_dict(), "syslog_enabled": eff_syslog.enabled}
+            "sites": sites, "syslog": eff_syslog.to_dict(), "syslog_enabled": eff_syslog.enabled,
+            "webhook": eff_wh.public_dict(), "webhook_cfg": eff_wh.to_dict(), "webhook_enabled": eff_wh.enabled}

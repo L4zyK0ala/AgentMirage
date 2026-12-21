@@ -30,7 +30,7 @@ from aiohttp import ClientError, ClientSession, ClientTimeout, WSMsgType, web
 from multidict import CIMultiDict, CIMultiDictProxy
 from urllib.parse import unquote
 
-from . import blocklist, bots, catalog, env, game, settings, syslog_out
+from . import blocklist, bots, catalog, env, game, settings, syslog_out, webhook
 from .deception import decoy_env, inject_comment, robots_with_trap, trap_body, traps_for
 from .engine import Event, IpState, Request as EngineRequest, Rules, ua_family
 from .static import StaticSite, file_bytes, is_html
@@ -134,6 +134,7 @@ class Config:
     retention_days: int
     sites: list[Site] = field(default_factory=list)
     syslog: syslog_out.SyslogConfig = field(default_factory=syslog_out.SyslogConfig)
+    webhook: webhook.WebhookConfig = field(default_factory=webhook.WebhookConfig)
 
     @staticmethod
     def load(path: str | Path, compiled: dict[str, Any]) -> "Config":
@@ -181,6 +182,7 @@ class Config:
             retention_days=int(raw.get("retention_days", 30)),
             sites=sites,
             syslog=syslog_out.SyslogConfig.from_env(syslog_out.SyslogConfig.from_dict(raw.get("syslog"))),
+            webhook=webhook.WebhookConfig.from_env(webhook.WebhookConfig.from_dict(raw.get("webhook"))),
         )
 
 
@@ -202,9 +204,10 @@ class Sensor:
         for s in cfg.sites:
             self._extend(s.rules)
         # what the config says; settings.json (written from the console) is applied on top of it
-        self.base = {"mode": cfg.mode, "allow": list(cfg.allow_ips), "syslog": cfg.syslog,
+        self.base = {"mode": cfg.mode, "allow": list(cfg.allow_ips), "syslog": cfg.syslog, "webhook": cfg.webhook,
                      "sites": {s.name: (s.bots, list(s.disable)) for s in cfg.sites}}
         self.syslog = syslog_out.SyslogSender(cfg.syslog)
+        self.webhook = webhook.WebhookSender(cfg.webhook)
         self.mode = cfg.mode
         self.game_on = False
         self.refused: dict[tuple[str, str, str], list[Any]] = {}     # (day, site, ip) -> [n, category, country]
@@ -265,6 +268,7 @@ class Sensor:
         self.bots = bots.Policy(tuple(c for c in self.policy.crawlers if c.name not in off),
                                 self.policy.previews if st.previews else NEVER, self.policy.declared)
         self.syslog.configure(syslog_out.SyslogConfig.from_dict(st.syslog) if st.syslog else self.base["syslog"])
+        self.webhook.configure(webhook.WebhookConfig.from_dict(st.webhook) if st.webhook else self.base["webhook"])
         log.info("settings applied: mode=%s, %d extra allowed, %d manual blocks, %d approved markers", self.mode,
                  len(extra), sum(1 for t in self.blocks.values() if t > time.time()), len(extras))
 
@@ -567,6 +571,11 @@ class Sensor:
         except Exception:  # never let bookkeeping take the site down
             log.exception("store write failed")
         self.syslog.emit(ev, res)
+        if st.blocked_until > now and not shared and not _in(ip, self.allow):
+            self.webhook.notify_blocked(
+                ip, st.blocked_until, site=site.name, category=res["category"],
+                frameworks=res["frameworks"], rules=res["scored"], points=res["points"], source="score",
+            )
         log.info("%s %s %s %s -> %s %s %s", site.name, ip, request.method, path, res["level"],
                  round(res["points"]), ",".join(res["scored"]))
 
@@ -805,6 +814,7 @@ def make_app(config_path: str | Path, verdict_port: int = 0, verdict_host: str =
         if sensor.session:
             await sensor.session.close()
         sensor.syslog.close()
+        sensor.webhook.close()
         sensor.store.close()
 
     app.on_startup.append(on_startup)

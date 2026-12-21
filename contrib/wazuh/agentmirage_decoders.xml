@@ -1,0 +1,10 @@
+<!-- AgentMirage CEF Syslog decoder for Wazuh (/var/ossec/etc/decoders/agentmirage_decoders.xml) -->
+<decoder name="agentmirage">
+  <program_name>^agentmirage$</program_name>
+</decoder>
+
+<decoder name="agentmirage-cef">
+  <parent>agentmirage</parent>
+  <regex type="pcre2">CEF:0\|AgentMirage\|AgentMirage\|[^|]+\|([^|]+)\|([^|]+)\|(\d+)\|.*src=([^\s]+)\s+dhost=([^\s]+)\s+request=([^\s]+)\s+requestMethod=([^\s]+)\s+outcome=(\d+)\s+act=([^\s]+)</regex>
+  <order>agentmirage.rule, agentmirage.category, agentmirage.severity, srcip, dstuser, url, protocol, status, action</order>
+</decoder>

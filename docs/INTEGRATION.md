@@ -162,11 +162,16 @@ User-Agent markers without asking per request (below).
 Behaviour rules and traps need per-client state, so they do not export as signatures; their verdict does. The proxy
 writes the addresses it blocks everywhere to `blocklist.json` every 30 s, and the console serves them:
 
-* `/feed/blocked.txt`: one address per line (FortiGate external threat feed, Palo Alto EDL, pfSense/OPNsense URL
-  table alias, `ipset`, HAProxy `acl blocked src -f /etc/haproxy/agentmirage-blocked.lst`)
-* `/feed/blocked.nginx`: `geo $agentmirage_blocked { default 0; include agentmirage-blocked.conf; }`
-* `/feed/blocked.json`: expiry, category and frameworks, for a script that fills an AWS WAF IP set or a
-  Cloudflare IP list
+* `/feed/blocked.txt` (or `/feed/blocked-v4.txt` and `/feed/blocked-v6.txt` for devices that separate IPv4/IPv6):
+  one address per line (FortiGate external threat feed, Palo Alto EDL, pfSense/OPNsense URL table alias, `nftables`,
+  `ipset`, HAProxy `acl blocked src -f /etc/haproxy/agentmirage-blocked.lst`)
+* `/feed/blocked.nginx` (also `-v4.nginx` / `-v6.nginx`): `geo $agentmirage_blocked { default 0; include agentmirage-blocked.conf; }`
+* `/feed/blocked.json` (also `-v4.json` / `-v6.json`): expiry, category and frameworks, for scripts filling AWS WAF
+  IP sets or Cloudflare IP lists
+
+Optional query parameters: `?category=ai_framework,attacker` (enforce only specific threat classes at the firewall)
+and `?source=score|console`. Every feed response sets an `ETag` and honors `If-None-Match` (`304 Not Modified`) so
+frequent polling causes zero unnecessary reloads.
 
 Allowed and shared addresses and per-site bot locks are never listed; in observe mode the text formats are empty.
 Set `AGENTMIRAGE_FEED_TOKEN` to require `Authorization: Bearer <token>` (or `?token=`). The console stays on a
@@ -216,3 +221,122 @@ agentmirage replay --ip-from x_forwarded_for --trusted 10.0.0.0/8 lb-access.log
 
 Add `--db replay.sqlite3` and open the result in the console with
 `agentmirage admin --db replay.sqlite3 --host 127.0.0.1`.
+
+---
+
+## Step-by-step product playbooks
+
+Below are ready-to-follow setups for common firewalls, load balancers, cloud WAFs, Kubernetes, and SIEM/SOAR tools.
+Companion scripts and manifests live under [`contrib/`](../contrib/).
+
+### 1. FortiGate (External Threat Feed / Fabric Connector)
+
+1. Set `AGENTMIRAGE_FEED_TOKEN=<strong-secret>` in your AgentMirage admin environment.
+2. In FortiGate UI: **Security Fabric → External Connectors → Create New → Threat Feeds → IP Address**.
+3. Set **URI of external resource** to:
+   * `http://<admin-ip>:8140/feed/blocked-v4.txt?token=<strong-secret>` (add `&category=ai_framework,attacker` if you only want high-confidence attacks at the perimeter).
+4. Set **Refresh Rate** to `5` minutes (minimum supported).
+5. In **Policy & Objects → Firewall Policy**, create a top-priority **Deny** policy with **Source** = your new Threat Feed object and **Log Violation Traffic** enabled.
+
+### 2. Palo Alto Networks NGFW (External Dynamic List — EDL)
+
+1. In PAN-OS: **Objects → External Dynamic Lists → Add**.
+2. Set **Type** = `IP List`, **Source** = `http://<admin-ip>:8140/feed/blocked-v4.txt?token=<strong-secret>`, **Check for Updates** = `Every Five Minutes`.
+3. (Optional) Add a second EDL for `/feed/blocked-v6.txt` if you serve IPv6.
+4. In **Policies → Security**, add a top rule with **Source Address** = your EDL, **Action** = `Drop`, and **Commit**.
+
+### 3. pfSense / OPNsense (URL Table Alias)
+
+1. **pfSense:** **Firewall → Aliases → URLs → Add** → Type = `URL Table (IPs)` → URL = `http://<admin-ip>:8140/feed/blocked-v4.txt?token=<strong-secret>` (refresh frequency: 1 day or cron `update_tables.sh`).
+   **OPNsense:** **Firewall → Aliases → +** → Type = `URL Table (IPs)` → Refresh Frequency = `0.05` days (~72 min) or cron.
+2. Add a floating or WAN **Block** rule with **Source** = the new alias above your web allow rules.
+
+### 4. Cloudflare WAF (Custom IP List — Edge Blocking)
+
+1. In Cloudflare Dashboard: **Manage Account → Configurations → Lists → Create new list** (Content type: `IP`, name: `agentmirage_blocked`). Note your **Account ID** and **List ID**.
+2. Create an API Token with **Account → Account Filter Lists → Edit** permission.
+3. Run [`contrib/bouncers/cloudflare-sync.py`](../contrib/bouncers/cloudflare-sync.py) every 1–5 minutes via cron or systemd timer:
+   ```bash
+   AGENTMIRAGE_URL=http://127.0.0.1:8140 AGENTMIRAGE_FEED_TOKEN=<secret> \
+   CF_ACCOUNT_ID=<account-id> CF_LIST_ID=<list-id> CF_API_TOKEN=<cf-token> \
+   python3 contrib/bouncers/cloudflare-sync.py
+   ```
+4. In **Security → WAF → Custom rules**, create a rule: `(ip.src in $agentmirage_blocked)` → **Block**.
+
+### 5. AWS WAFv2 (ALB / CloudFront IPSet)
+
+1. In AWS WAFv2, create two IPSets: `agentmirage-v4` (IPv4) and `agentmirage-v6` (IPv6) in scope `REGIONAL` (for ALB) or `CLOUDFRONT`.
+2. Attach a top-priority **Block** rule matching either IPSet to your Web ACL.
+3. Schedule [`contrib/bouncers/aws-waf-sync.py`](../contrib/bouncers/aws-waf-sync.py) every 2 minutes:
+   ```bash
+   AGENTMIRAGE_URL=http://127.0.0.1:8140 AGENTMIRAGE_FEED_TOKEN=<secret> \
+   AWS_WAF_SCOPE=REGIONAL AWS_IPSET_V4_NAME=agentmirage-v4 AWS_IPSET_V4_ID=<id4> \
+   AWS_IPSET_V6_NAME=agentmirage-v6 AWS_IPSET_V6_ID=<id6> \
+   python3 contrib/bouncers/aws-waf-sync.py
+   ```
+
+### 6. HAProxy (Zero-Reload Runtime API + Signature ACL)
+
+1. Export static User-Agent signatures once:
+   ```bash
+   agentmirage export haproxy > /etc/haproxy/agentmirage-ua.lst
+   ```
+2. Enable the admin socket and blocklist ACL in `haproxy.cfg`:
+   ```haproxy
+   global
+       stats socket /run/haproxy/admin.sock mode 660 level admin
+
+   frontend https_in
+       acl agentmirage_blocked src -f /etc/haproxy/agentmirage-blocked.lst
+       acl agentmirage_ua      req.hdr(user-agent) -m reg -i -f /etc/haproxy/agentmirage-ua.lst
+       http-request deny deny_status 403 if agentmirage_blocked or agentmirage_ua
+   ```
+3. Run [`contrib/bouncers/haproxy-sync.sh`](../contrib/bouncers/haproxy-sync.sh) every minute via cron to update the in-memory ACL with zero reload.
+
+### 7. nginx / OpenResty (`geo` Blocklist + `map`)
+
+1. Pull the nginx `geo` include periodically (uses `ETag` so nginx only reloads on actual changes):
+   ```bash
+   curl -fsS -H "Authorization: Bearer <secret>" http://127.0.0.1:8140/feed/blocked.nginx -o /etc/nginx/agentmirage-blocked.conf
+   nginx -t && nginx -s reload
+   ```
+2. Include it in `http {}` and enforce in `server {}`:
+   ```nginx
+   geo $agentmirage_blocked {
+       default 0;
+       include /etc/nginx/agentmirage-blocked.conf;
+   }
+   server {
+       if ($agentmirage_blocked) { return 403; }
+   }
+   ```
+
+### 8. Kubernetes (NGINX Ingress & Envoy / Istio)
+
+* **NGINX Ingress Controller:** run AgentMirage with `--verdict-port 8081` (trusting your ingress pod CIDR in `client_ip.trusted_proxies`) and apply the annotations in [`contrib/k8s/nginx-ingress.yaml`](../contrib/k8s/nginx-ingress.yaml).
+* **Envoy / Istio:** configure an `envoy.filters.http.ext_authz` HTTP filter with `failure_mode_allow: true` pointing at `http://agentmirage.security.svc.cluster.local:8081/verdict` using [`contrib/k8s/envoy-ext-authz.yaml`](../contrib/k8s/envoy-ext-authz.yaml).
+
+### 9. Linux Host Firewall (`nftables` L3/L4 Drop)
+
+Drop blocked IPs in kernel space before packets even reach nginx/proxy:
+
+```bash
+AGENTMIRAGE_URL=http://127.0.0.1:8140 AGENTMIRAGE_FEED_TOKEN=<secret> \
+  sudo bash contrib/bouncers/nftables-sync.sh
+```
+
+Add it to `/etc/cron.d/agentmirage-nft` every 1–2 minutes; it uses `ETag` (`304 Not Modified`) and separates IPv4/IPv6 sets automatically.
+
+### 10. Wazuh / Splunk / Graylog / QRadar (Syslog CEF/JSON + Active Response)
+
+1. In the AgentMirage console, open **Settings & SIEM → Syslog / SIEM export**, enter your SIEM host/port, choose **CEF** (Wazuh, Splunk, QRadar, ArcSight) or **JSON** (ELK, Graylog, Vector), click **Save Syslog**, and verify with **Send test event**.
+2. For **Wazuh**, copy [`contrib/wazuh/agentmirage_decoders.xml`](../contrib/wazuh/agentmirage_decoders.xml) to `/var/ossec/etc/decoders/` and [`contrib/wazuh/agentmirage_rules.xml`](../contrib/wazuh/agentmirage_rules.xml) to `/var/ossec/etc/rules/`, then restart `wazuh-manager`. Attach Wazuh Active Response (`firewall-drop`) to rule IDs `100910` and `100912`.
+
+### 11. Instant Push Webhook (n8n, Shuffle SOAR, Custom Firewall APIs)
+
+1. Open **Settings & SIEM → Active response webhook**, set your receiver URL and an optional **HMAC secret**, click **Save Webhook**, and click **Send test webhook**.
+2. AgentMirage sends an immediate HTTP `POST` on `ip.blocked` (once per block window) and `ip.unblocked`:
+   ```json
+   {"event":"ip.blocked","version":"0.1.0","ts":"2026-12-21T20:00:00Z","ip":"203.0.113.42","until":1797970000,"site":"shop.example","category":"ai_framework","frameworks":["hexstrike"],"rules":["hexstrike.http_ua"],"points":100,"source":"score"}
+   ```
+3. Verify the `X-AgentMirage-Signature: sha256=<hex>` header by computing `HMAC-SHA256(secret, raw_request_body)` before executing any firewall or cloud WAF API call.
