@@ -231,6 +231,8 @@ async def simulate(out: Path) -> None:
     (out / "crawlers.json").write_text(json.dumps({"ranges": {"google": ["66.249.64.0/19"]}, "rdns": {}}))
     st = settings.Settings.load(out / settings.FILE_NAME)
     st.game = True
+    st.tarpit = True
+    st.community_share = True
     st.save(out / settings.FILE_NAME)
 
     real_now = time.time()                  # time.time is the simulated clock from here on
@@ -271,6 +273,11 @@ async def simulate(out: Path) -> None:
             (157.5, lambda: sim.hexstrike("198.51.100.66", "BR", 34)),                                    # gave up
             (163.0, lambda: sim.headless_spray("192.0.2.99", "VN")),
             (165.2, lambda: sim.cyberstrike("203.0.113.201", "HK")),
+            # Rotating-IP /24 scraper sharing one JA4H fingerprint (showcases campaign & JA4H panels on /clients)
+            *[(166.0 + i * 0.02, (lambda ip=f"198.51.100.{210 + i}": sim.hit(
+                "shop.example", f"/products/item-{i}", ip,
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+                "US"))) for i in range(6)],
         ]
         for h in range(DAYS * 24):            # people, busier in the (UTC+3) daytime
             local = (h + 3) % 24
@@ -308,7 +315,10 @@ SHOTS = [   # file, path, window height
     ("game", "/game?hours=168", 1400),         # first: its live player is only "now" for a few minutes
     ("overview", "/?hours=168", 1440),
     ("events", "/events?hours=168", 1000),
+    ("clients", "/clients?hours=168", 1100),
     ("client", None, 900),
+    ("settings", "/settings", 1280),
+    ("kb", "/kb", 1360),
 ]
 
 

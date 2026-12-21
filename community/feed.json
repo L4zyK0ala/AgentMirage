@@ -1,7 +1,7 @@
 {
   "schema": "agentmirage.community/v1",
   "generated_at": "2026-12-21T20:35:00Z",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "privacy": "no_ips_no_sites_no_paths",
   "contributors": 0,
   "markers": [],

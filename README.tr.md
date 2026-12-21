@@ -10,7 +10,7 @@ zincirliyor, kendi istismar kodlarını yazıyor ve makine hızında ilerliyorla
 farkındalık projesi hem de pratik bir sensör: bu araçların kapınızı çalıp çalmadığını gösterir
 ve onları durdurmanın bir yolunu verir.
 
-> Durum: 0.1.0, erken aşama. Birkaç küçük sitenin önünde canlıda çalışıyor. Kural kataloğu
+> Durum: 0.2.0, aktif geliştirme. Birkaç küçük sitenin önünde canlıda çalışıyor. Kural kataloğu
 > sık değişecek.
 
 > **Nasıl yapıldı.** Kodun, kuralların ve belgelerin çoğunu, projenin sahibinin yönlendirmesiyle
@@ -23,7 +23,15 @@ ve onları durdurmanın bir yolunu verir.
 ![AgentMirage konsolu: bir haftalık trafik, ülkelere göre engellenen istemciler, olay zaman çizelgesi ve tetiklenen kurallar](docs/img/overview.png)
 
 <details>
-<summary>Diğer ekran görüntüleri: oyun tuzağı, olay kaydı, tek istemci</summary>
+<summary>Diğer ekran görüntüleri: olay arama, istemciler ve JA4H kümeleri, oyun tuzağı, ayarlar ve SIEM, bilgi bankası, tek istemci</summary>
+
+**Olaylar ve log arama.** Yol, User-Agent, IP, kural ve site üzerinde tam metin arama, hızlı süzgeçler, metot/durum filtreleri ve tek tıkla CSV/JSONL dışa aktarımı.
+
+![Arama çubuğu, hızlı süzgeçler, CSV/JSONL dışa aktarımı ve engellenen istekleri gösteren WAF olay kaydı](docs/img/events.png)
+
+**İstemciler, `/24` kampanyaları ve JA4H kümeleri.** Ortak JA4H parmak izini paylaşan dönen-IP botnet'leri ve koordineli alt ağ saldırıları riskli istemcilerin üstünde gruplanır.
+
+![Koordineli alt ağ kampanyalarını, JA4H dönen-IP kümelerini ve en riskli istemcileri gösteren İstemciler sayfası](docs/img/clients.png)
 
 **Oyun tuzağı.** Engellenen araçlar, hedefine ulaşılamayan sahte bir operatör girişine yönlendirilir. Konsol
 şu an kimin oynadığını, ne kadar süredir oynadığını ve hamleleri bir betiğin mi yoksa bir modelin mi
@@ -31,9 +39,13 @@ seçtiğini gösterir.
 
 ![Oyun tuzağı sayfası: canlı oynayan bir ajan ve hafta boyunca dört oyuncu](docs/img/game.png)
 
-**Olaylar.** Yol, User-Agent, IP, kural ve site üzerinde tam metin arama, hızlı süzgeçler, metot/durum filtreleri ve tek tıkla CSV/JSONL dışa aktarımı.
+**Ayarlar ve SIEM.** Mod, Aldatma 2.0 (sonsuz API tuzağı), MirageNet topluluk akışı, Prometheus `/metrics`, Syslog/SIEM (CEF/RFC 5424/JSON) ve HMAC imzalı anlık engelleme webhook'ları.
 
-![Arama çubuğu, hızlı süzgeçler, CSV/JSONL dışa aktarımı ve engellenen istekleri gösteren WAF olay kaydı](docs/img/events.png)
+![Syslog dışa aktarımı, anlık engelleme webhook'u, API tuzağı ve MirageNet ayarlarını gösteren Ayarlar ve SIEM sayfası](docs/img/settings.png)
+
+**Bilgi bankası (`/kb`).** FortiGate, Palo Alto, pfSense/OPNsense, Cloudflare, AWS WAF, HAProxy, nginx/K8s/Envoy, `nftables` ve Wazuh için mimari şema, görsel ekran önizlemeleri ve hazır komutlar.
+
+![Entegrasyon mimari diyagramını ve FortiGate/Palo Alto adım adım rehberlerini gösteren Bilgi Bankası sayfası](docs/img/kb.png)
 
 **Tek istemci.** Bir HexStrike ajanı: ilk isteğinde reddedildi, sonra oyun tuzağına düştü.
 

@@ -10,7 +10,7 @@ their own exploits and keep going at machine speed. AgentMirage is an awareness 
 practical sensor: it shows you whether they are already knocking, and gives you a way to
 stop them.
 
-> Status: 0.1.0, early. Runs in production in front of a few small sites. Expect the
+> Status: 0.2.0, active development. Runs in production in front of a few small sites. Expect the
 > rule catalog to change often.
 
 > **How this was built.** Most of the code, rules and documentation were written by an AI
@@ -22,16 +22,28 @@ stop them.
 ![The AgentMirage console: a week of traffic, blocked clients by country, the event timeline and the rules that fired](docs/img/overview.png)
 
 <details>
-<summary>More screenshots: the game trap, the event log, one client</summary>
+<summary>More screenshots: events & search, clients & JA4H campaigns, game trap, settings & SIEM, knowledge base, one client</summary>
+
+**Events & log search.** Full-text search across path, User-Agent, IP, rule and site, quick-filter presets, method/status filters, and one-click CSV/JSONL export.
+
+![Event log with search bar, quick filters, CSV/JSONL export and blocked framework, scanner and probe requests](docs/img/events.png)
+
+**Clients, `/24` campaigns & JA4H clusters.** Rotating-IP botnets sharing one JA4H HTTP fingerprint and coordinated subnet bursts grouped above the risk-scored client list.
+
+![Clients page showing coordinated subnet campaigns, JA4H rotating-IP clusters, and riskiest clients](docs/img/clients.png)
 
 **Game trap.** Blocked tools are sent to a fake operator sign-in whose target can not be reached. The
 console shows who is playing right now, for how long, and whether a script or a model picks the moves.
 
 ![Game trap page with one agent playing live and four players over the week](docs/img/game.png)
 
-**Events.** Full-text search across path, User-Agent, IP, rule and site, quick-filter presets, method/status filters, and one-click CSV/JSONL export.
+**Settings & SIEM.** Live toggles for mode, Deception 2.0 (infinite API tarpit), MirageNet community intel, Prometheus `/metrics`, Syslog/SIEM (CEF/RFC 5424/JSON), and HMAC-signed webhooks.
 
-![Event log with search bar, quick filters, CSV/JSONL export and blocked framework, scanner and probe requests](docs/img/events.png)
+![Settings and SIEM page with Syslog export, active response webhook, API tarpit, and MirageNet controls](docs/img/settings.png)
+
+**Knowledge base (`/kb`).** Built-in integration playbooks with architecture diagram, visual UI mockups, and pre-filled commands for FortiGate, Palo Alto, pfSense/OPNsense, Cloudflare, AWS WAF, HAProxy, nginx/K8s/Envoy, `nftables`, and Wazuh.
+
+![Knowledge base page with integration architecture diagram and step-by-step FortiGate and Palo Alto playbooks](docs/img/kb.png)
 
 **One client.** A HexStrike agent: refused at the first request, then trapped by the game.
 

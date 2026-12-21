@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 (2026-12-21)
 
 - **JA4H HTTP fingerprinting & Cross-IP campaigns** (`agentmirage/fingerprint.py`, `agentmirage/campaigns.py`):
   computes proxy-stripped JA4H fingerprints, flags rotating-IP botnets (`client.distributed_fingerprint`),
