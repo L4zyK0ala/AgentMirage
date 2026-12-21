@@ -89,22 +89,40 @@ def parse_community_bundle(body: bytes) -> list[dict[str, str]]:
     return out
 
 
+MAX_ISSUE_URL_LEN = 6000     # GitHub rejects GET URLs above ~8 KB ("Your request URL is too long")
+
+
 def github_issue_url(bundle: dict[str, Any], repo: str = DEFAULT_REPO) -> str:
-    """Pre-filled GitHub New Issue URL carrying the anonymized bundle (zero tokens required)."""
-    n_markers = len(bundle.get("markers") or [])
+    """Pre-filled GitHub New Issue URL carrying a guaranteed-valid, URL-safe anonymized bundle."""
+    all_markers = list(bundle.get("markers") or [])
     n_fps = len(bundle.get("ja4h_botnets") or [])
-    title = f"[MirageNet] Community intel: {n_markers} markers, {n_fps} JA4H clusters"
-    pretty = json.dumps(bundle, indent=2, ensure_ascii=False)
-    body = (
-        "Anonymized AgentMirage community intelligence submission (contains **no IPs, no site names, and no paths**).\n\n"
-        "Maintainers: add the `approved-intel` label to automatically validate and merge into `community/feed.json`.\n\n"
-        f"```json\n{pretty[:5500]}\n```\n"
-    )
-    return f"https://github.com/{repo}/issues/new?" + urlencode({
-        "labels": "community-intel",
-        "title": title,
-        "body": body,
-    })
+    title = f"[MirageNet] Community intel: {len(all_markers)} markers, {n_fps} JA4H clusters"
+    base_url = f"https://github.com/{repo}/issues/new?"
+
+    def build_url(markers_slice: list[dict[str, Any]], truncated: bool) -> str:
+        sub = {**bundle, "markers": markers_slice}
+        compact = json.dumps(sub, ensure_ascii=False, separators=(",", ":"))
+        note = (f"\n\n*(Showing {len(markers_slice)} of {len(all_markers)} markers to fit GitHub's URL limit; "
+                "for the complete list, paste your `/feed/community.json` output here.)*" if truncated else "")
+        body = (
+            "Anonymized AgentMirage community intelligence submission (contains **no IPs, no site names, and no paths**).\n\n"
+            "Maintainers: add the `approved-intel` label to automatically validate and merge into `community/feed.json`."
+            f"{note}\n\n```json\n{compact}\n```\n"
+        )
+        return base_url + urlencode({"labels": "community-intel", "title": title, "body": body})
+
+    # Fit as many complete markers as possible without ever truncating JSON mid-object or exceeding URL limits.
+    url = build_url(all_markers, False)
+    if len(url) <= MAX_ISSUE_URL_LEN:
+        return url
+    lo, hi = 0, len(all_markers)
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if len(build_url(all_markers[:mid], True)) <= MAX_ISSUE_URL_LEN:
+            lo = mid
+        else:
+            hi = mid - 1
+    return build_url(all_markers[:lo], True)
 
 
 def extract_from_markdown(text: str) -> dict[str, Any]:

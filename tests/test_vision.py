@@ -132,6 +132,23 @@ class CommunityAndRedisTests(unittest.TestCase):
                 # GitHub Issue URL + Markdown extraction + merge_bundles deduplication
                 url = community.github_issue_url(bundle)
                 self.assertIn("https://github.com/L4zyK0ala/AgentMirage/issues/new?", url)
+                self.assertLessEqual(len(url), community.MAX_ISSUE_URL_LEN)
+
+                # Large bundle (150 markers) must still stay under GitHub's URL limit with valid JSON
+                from urllib.parse import parse_qs, urlparse
+                big_bundle = {
+                    **bundle,
+                    "markers": [{"value": f"AgentTool-{i:03d}/", "framework": f"tool_{i}", "confidence": "medium", "op": "contains"}
+                                for i in range(150)],
+                }
+                big_url = community.github_issue_url(big_bundle)
+                self.assertLessEqual(len(big_url), community.MAX_ISSUE_URL_LEN)
+                body_param = parse_qs(urlparse(big_url).query)["body"][0]
+                parsed_big = community.extract_from_markdown(body_param)
+                self.assertEqual(parsed_big["schema"], "agentmirage.community/v1")
+                self.assertGreater(len(parsed_big["markers"]), 0)
+                self.assertEqual(len(parsed_big["ja4h_botnets"]), 1)
+
                 md = f"Hello\n```json\n{raw}\n```\n"
                 extracted = community.extract_from_markdown(md)
                 base = json.loads((Path(__file__).resolve().parent.parent / "community" / "feed.json").read_text())
