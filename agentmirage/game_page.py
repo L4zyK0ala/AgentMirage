@@ -192,8 +192,8 @@ def game_page(ctx: Ctx, d: dict[str, Any], on: bool, sites: dict[str, dict[str, 
     extra = {g["ip"]: ctx.now - g["last"] for g in playing}
     prow = "".join(
         f"<tr><td>{link_ip(p['ip'])}<div class='muted mono' style='font-size:11px'>{_e(p['country'] or '')}</div></td>"
-        f"<td class='num'><b>{_e(span(p['seconds'] + extra.get(p['ip'], 0)))}</b></td><td class='num'>{num(p['games'])}</td>"
-        f"<td class='num'>{num(p['moves'])}</td><td class='num'>{num(p['best'])}</td><td class='num'>{_e(pace_text(p['pace']))}</td>"
+        f"<td class='num' style='white-space:nowrap'><b>{_e(span(p['seconds'] + extra.get(p['ip'], 0)))}</b></td><td class='num'>{num(p['games'])}</td>"
+        f"<td class='num'>{num(p['moves'])}</td><td class='num'>{num(p['best'])}</td><td class='num' style='white-space:nowrap'>{_e(pace_text(p['pace']))}</td>"
         f"<td class='muted' style='white-space:nowrap'>{_e(_ago(p['last'], ctx.now))}</td>"
         f"<td><div class='ua' title='{_e(p['ua'])}'>{_e(p['ua'] or '')}</div></td></tr>" for p in d["players"])
     players = (table(["IP", t("Time", "Süre"), t("Games", "Oyun"), t("Moves", "Hamle"), t("Best", "En iyi"),
@@ -202,7 +202,7 @@ def game_page(ctx: Ctx, d: dict[str, Any], on: bool, sites: dict[str, dict[str, 
     grow = "".join(
         f"<tr><td class='time'>{_e(_t(g['started'], '%d.%m %H:%M:%S'))}</td><td>{link_ip(g['ip'])}{tag_test(g)}</td>"
         f"<td class='num'>{num(g['score'])}</td><td class='num'>{num(g['moves'])}</td>"
-        f"<td class='num'>{_e(span(g['last'] - g['started']))}</td><td>{_e(state_text(g, ctx.now))}</td>"
+        f"<td class='num' style='white-space:nowrap'>{_e(span(g['last'] - g['started']))}</td><td>{_e(state_text(g, ctx.now))}</td>"
         f"<td><a class='ipl' href='/game?id={_e(g['id'])}'>{t('replay', 'izle')}</a></td></tr>" for g in d["recent"])
     recent = (table([t("Started", "Başladı"), "IP", t("Score", "Skor"), t("Moves", "Hamle"), t("Time", "Süre"),
                      t("State", "Durum"), ""], grow) if grow else
@@ -210,7 +210,8 @@ def game_page(ctx: Ctx, d: dict[str, Any], on: bool, sites: dict[str, dict[str, 
     body = f"""{CSS}{kpi}
 <div class="grid">{_panel(t("Playing now", "Şu an oynayanlar"), live_cards(live, ctx.now), "c12", t("reloads every 5 s while someone plays", "biri oynarken 5 sn'de bir yenilenir"))}</div>
 <div class="grid top">{_panel(t("Score of every game", "Oyunların skoru"), score_chart(d["recent"]), "c8", t(f"last 200 games · {rng}", f"son 200 oyun · {rng}"))}{_panel(t("Game trap", "Oyun tuzağı"), switch, "c4", "")}</div>
-<div class="grid top">{_panel(t("Players", "Oyuncular"), players, "c7", t("by time spent", "harcadıkları süreye göre"))}{_panel(t("Games", "Oyunlar"), recent, "c5", t("newest first", "en yenisi üstte"))}</div>"""
+<div class="grid top">{_panel(t("Players", "Oyuncular"), players, "c12", t("by time spent", "harcadıkları süreye göre"))}</div>
+<div class="grid top">{_panel(t("Games", "Oyunlar"), recent, "c12", t("newest first", "en yenisi üstte"))}</div>"""
     return shell(ctx, "game", t("Game trap", "Oyun tuzağı"),
                  t("Attack agents spend their time on a sign-in that can not be passed",
                    "Saldırı ajanları, geçilmesi mümkün olmayan bir girişte vakit harcar"),

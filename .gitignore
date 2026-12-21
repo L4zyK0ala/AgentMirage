@@ -19,3 +19,6 @@ local/
 # Deployment output of `agentmirage setup` (your own hosts, addresses, secrets)
 deploy/
 local.mk
+
+# `python tools/demo.py build` output (synthetic data)
+demo/

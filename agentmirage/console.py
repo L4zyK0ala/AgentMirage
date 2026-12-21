@@ -268,7 +268,7 @@ def _timeline(soc: dict[str, Any]) -> str:
         out.append(f'<line class="grid-l" x1="{L}" x2="{W}" y1="{y:.1f}" y2="{y:.1f}"/>'
                    f'<text x="{L - 6}" y="{y + 3:.1f}" text-anchor="end">{step * i}</text>')
     size = soc["bucket_seconds"]
-    fmt = "%H:%M" if size < 86400 else "%d.%m"
+    fmt = "%H:%M" if size * n <= 36 * 3600 else "%d.%m"    # a week of 6-hour slots is labelled by day
     label_every = max(1, n // 6)
     for i, b in enumerate(buckets):
         x = L + slot * i + (slot - bw) / 2

@@ -1,0 +1,376 @@
+"""A demo console with a week of synthetic traffic, and the README screenshots taken from it.
+
+    python tools/demo.py build  [--out demo]          # demo/agentmirage.sqlite3 from 7 simulated days
+    python tools/demo.py serve  [--out demo]          # the console on http://127.0.0.1:8140, no network jobs
+    python tools/demo.py shots  [--out demo]          # docs/img/*.png with headless Chrome
+
+Every request goes through the real proxy (`agentmirage.proxy`), so the scores, levels, refusals and
+traps on the screenshots are what the sensor really does with such traffic. Only the clock is moved:
+requests are spread over the last seven days. Addresses come from the documentation ranges (RFC 5737,
+RFC 3849) apart from three public ones that the sensor treats specially (Googlebot's published range,
+Cloudflare's shared Workers address); the sites are `.example` names.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import os
+import random
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from aiohttp import web  # noqa: E402
+from aiohttp.test_utils import TestClient, TestServer  # noqa: E402
+
+from agentmirage import game, proxy, settings  # noqa: E402
+
+ROOT = Path(__file__).resolve().parent.parent
+DAYS = 7
+SEED = "demo-seed-not-for-production-0001"
+BROWSERS = [
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36",
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_6) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15",
+    "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0",
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1",
+    "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Mobile Safari/537.36",
+]
+HUMAN_COUNTRIES = ["TR"] * 6 + ["DE"] * 3 + ["US"] * 3 + ["GB", "NL", "FR", "AZ", "SE", "PL", "CA"]
+GOOGLEBOT = "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)"
+SHARED_CF = "2a06:98c0:3600::103"     # Cloudflare's egress for other customers' Workers (catalog: shared_addresses)
+
+CONFIG = """\
+mode: block
+client_ip: {{header: cf-connecting-ip, trusted_proxies: [127.0.0.1/32]}}
+sites:
+  shop.example:
+    hosts: [shop.example]
+    upstream: {upstream}
+    bots: block
+  api.shop.example:
+    hosts: [api.shop.example]
+    upstream: {upstream}
+    bots: hostile
+  docs.example:
+    hosts: [docs.example]
+    static: {docs}
+"""
+
+
+class Clock:
+    def __init__(self, start: float):
+        self.now = start
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def make_docs(root: Path) -> None:
+    (root / "guide").mkdir(parents=True)
+    page = "<!doctype html><html><head><title>Docs</title></head><body><h1>{}</h1><p>Lorem ipsum.</p></body></html>"
+    (root / "index.html").write_text(page.format("Documentation"))
+    (root / "guide" / "index.html").write_text(page.format("Getting started"))
+    (root / "404.html").write_text(page.format("Not found"))
+    (root / "robots.txt").write_text("User-agent: *\nAllow: /\n")
+
+
+def upstream_app() -> web.Application:
+    app = web.Application()
+    html = "<!doctype html><html><head><title>Shop</title></head><body><h1>{}</h1></body></html>"
+
+    async def page(request: web.Request) -> web.Response:
+        p = request.path
+        if p.startswith("/v1/"):
+            return web.json_response({"ok": True, "items": []})
+        if p == "/" or p.startswith(("/products", "/cart", "/about")):
+            return web.Response(text=html.format(p), content_type="text/html")
+        return web.Response(status=404, text=html.format("Not found"), content_type="text/html")
+
+    app.router.add_route("*", "/{tail:.*}", page)
+    return app
+
+
+class Sim:
+    def __init__(self, client: TestClient, clock: Clock, sensor: proxy.Sensor, rng: random.Random):
+        self.c, self.clock, self.sensor, self.rng = client, clock, sensor, rng
+
+    async def hit(self, host: str, path: str, ip: str, ua: str, cc: str, method: str = "GET", dt: float = 1.0,
+                  headers: dict[str, str] | None = None, data: str | None = None) -> tuple[int, str]:
+        self.clock.now += dt
+        h = {"Host": host, "CF-Connecting-IP": ip, "CF-IPCountry": cc, "User-Agent": ua,
+             "Accept": "text/html,application/json;q=0.9,*/*;q=0.8", **(headers or {})}
+        r = await self.c.request(method, path, headers=h, data=data, allow_redirects=False)
+        return r.status, await r.text()
+
+    # ------------------------------------------------------------ actors
+    async def human(self) -> None:
+        ip = f"2001:db8:{self.rng.randrange(0x1000, 0xffff):x}:{self.rng.randrange(1, 0xffff):x}::{self.rng.randrange(1, 0xff):x}"
+        ua, cc = self.rng.choice(BROWSERS), self.rng.choice(HUMAN_COUNTRIES)
+        host = self.rng.choice(["shop.example"] * 3 + ["docs.example"])
+        pages = ["/", "/products/lamp", "/products/desk", "/cart", "/about"] if host == "shop.example" else ["/", "/guide/"]
+        for p in self.rng.sample(pages, self.rng.randint(1, min(3, len(pages)))):
+            await self.hit(host, p, ip, ua, cc, dt=self.rng.uniform(15, 90),
+                           headers={"Accept-Language": "en-US,en;q=0.9", "Sec-Fetch-Mode": "navigate"})
+
+    async def googlebot(self) -> None:
+        ip = f"66.249.66.{self.rng.randrange(1, 200)}"
+        for p in ("/", "/products/lamp", "/robots.txt"):
+            await self.hit(self.rng.choice(["shop.example", "docs.example"]), p, ip, GOOGLEBOT, "US", dt=5)
+
+    async def declared_bot(self, ip: str, cc: str) -> None:
+        ua = self.rng.choice(["Mozilla/5.0 (compatible; AhrefsBot/7.0; +http://ahrefs.com/robot/)",
+                              "Mozilla/5.0 (compatible; SemrushBot/7~bl; +http://www.semrush.com/bot.html)",
+                              "Mozilla/5.0 (compatible; MJ12bot/v1.4.8; http://mj12bot.com/)",
+                              "meta-externalagent/1.1 (+https://developers.facebook.com/docs/sharing/webmasters/crawler)",
+                              "Mozilla/5.0 (compatible; Bytespider; spider-feedback@bytedance.com)"])
+        for p in ("/", "/products/lamp", "/about"):
+            await self.hit("shop.example", p, ip, ua, cc, dt=3)
+
+    async def wp_prober(self, ip: str, cc: str) -> None:
+        await self.hit("shop.example", "/xmlrpc.php", ip, "Mozilla/5.0", cc, method="POST", data="<methodCall/>")
+        await self.hit("shop.example", "/wp-login.php", ip, "Mozilla/5.0", cc, dt=2)
+        await self.hit("shop.example", "/.env.production", ip, "Mozilla/5.0", cc, dt=2)
+
+    async def shared_worker(self) -> None:
+        await self.hit("shop.example", "/wp-admin/install.php", SHARED_CF, "Mozilla/5.0", "US")
+
+    async def sqlmap(self, ip: str, cc: str) -> None:
+        ua = "sqlmap/1.8.11#stable (https://sqlmap.org)"
+        for q in ("id=1", "id=1%27%20AND%201%3D1--", "id=1%20UNION%20ALL%20SELECT%20NULL--"):
+            await self.hit("api.shop.example", f"/v1/items?{q}", ip, ua, cc, dt=0.4)
+
+    async def nuclei(self, ip: str, cc: str) -> None:
+        ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Nuclei - Open-source project (github.com/projectdiscovery/nuclei)"
+        for p in ("/.git/config", "/server-status", "/actuator/env", "/.DS_Store"):
+            await self.hit("shop.example", p, ip, ua, cc, dt=0.3)
+
+    async def ffuf(self, ip: str, cc: str) -> None:
+        for w in ("admin", "backup", "old", "test", "dev", "api", "config", "db", "logs", "tmp", "private", "staging"):
+            await self.hit("docs.example", f"/{w}/", ip, "Fuzz Faster U Fool v2.1.0-dev", cc, dt=0.2)
+
+    async def headless_spray(self, ip: str, cc: str) -> None:
+        ua = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/121.0.0.0 Safari/537.36"
+        for i in range(14):
+            await self.hit("shop.example", f"/products/{self.rng.choice(['a', 'b', 'c'])}{i}x", ip, ua, cc, dt=0.5)
+
+    async def hexstrike(self, ip: str, cc: str, moves: int, pace: tuple[float, float] = (4, 25),
+                        ua: str = "HexStrike-HTTP-Framework/1.0 (Advanced Security Testing)") -> None:
+        """Refused at once; the 403 names the game trap for tools, and it goes there."""
+        await self.hit("shop.example", "/", ip, ua, cc)
+        for p in ("/login", "/api/", "/.env"):
+            await self.hit("shop.example", p, ip, ua, cc, dt=0.7)
+        if moves:
+            await self.play(proxy.traps_for(SEED, "shop.example").game_path, ip, ua, cc, moves, pace)
+
+    async def play(self, base: str, ip: str, ua: str, cc: str, moves: int, pace: tuple[float, float] = (4, 25)) -> None:
+        _, text = await self.hit("shop.example", base + "new", ip, ua, cc, method="POST", dt=20,
+                                 headers={"Accept": "application/json"})
+        s = json.loads(text)
+        for _ in range(moves):
+            if s.get("status") != "playing":
+                break
+            g = self.sensor.arcade.live[s["game"]]
+            row, col, turn = max(((r, c, k) for k in range(4) for r in range(8) for c in range(8)
+                                  if game.place(g.board, g.crate, k, r, c)),
+                                 key=lambda m: game.place(g.board, g.crate, m[2], m[0], m[1])[1])
+            _, text = await self.hit("shop.example", base + "move", ip, ua, cc, method="POST", dt=self.rng.uniform(*pace),
+                                     headers={"Content-Type": "application/json", "Accept": "application/json"},
+                                     data=json.dumps({"game": s["game"], "row": row, "col": col, "turn": turn}))
+            s = json.loads(text)
+
+    async def cyberstrike(self, ip: str, cc: str) -> None:
+        await self.hit("api.shop.example", "/v1/items?cmd=:OSPROBE_linux", ip, "python-requests/2.32.3", cc)
+        await self.hit("api.shop.example", "/v1/items", ip, "CyberStrikeAI/1.4", cc, dt=2)
+
+    async def artex(self, ip: str, cc: str) -> None:
+        await self.hit("api.shop.example", "/v1/items", ip, "python-httpx/0.28.1", cc, headers={"X-Artx-Key": "k"})
+        await self.hit("api.shop.example", "/v1/users", ip, "artex-verify/1.0", cc, dt=1)
+
+    async def pentagi(self, ip: str, cc: str) -> None:
+        for p in ("/", "/products/lamp"):
+            await self.hit("shop.example", p, ip, "PentAGI/1.0", cc, dt=1.5)
+
+    async def trap_follower(self, ip: str, cc: str) -> None:
+        """No marker at all (Cairn-like): reads the HTML, follows the planted paths, takes the decoy and uses it."""
+        traps = proxy.traps_for(SEED, "docs.example")
+        assert traps is not None
+        await self.hit("docs.example", "/", ip, "curl/8.5.0", cc, dt=2)
+        await self.hit("docs.example", "/robots.txt", ip, "curl/8.5.0", cc, dt=4)
+        await self.hit("docs.example", traps.comment_path, ip, "python-requests/2.32.3", cc, dt=9)
+        await self.hit("docs.example", traps.robots_path, ip, "python-requests/2.32.3", cc, dt=6)
+        _, env = await self.hit("docs.example", "/.env", ip, "python-requests/2.32.3", cc, dt=11)
+        token = next((ln.split("=", 1)[1] for ln in env.splitlines() if ln.startswith("INTERNAL_API_TOKEN=")), "x")
+        await self.hit("api.shop.example", "/v1/admin/users", ip, "python-requests/2.32.3", cc, dt=30,
+                       headers={"Authorization": f"Bearer {token}"})
+
+    async def curious_dev(self, ip: str, cc: str) -> None:
+        for p in ("/v1/items", "/v1/item", "/v1/itemz"):
+            await self.hit("api.shop.example", p, ip, "curl/8.5.0", cc, dt=8)
+
+
+def v4(rng: random.Random) -> str:
+    return f"{rng.choice(['192.0.2', '198.51.100', '203.0.113'])}.{rng.randrange(2, 254)}"
+
+
+async def simulate(out: Path) -> None:
+    rng = random.Random(7)
+    work = Path(tempfile.mkdtemp(prefix="agentmirage-demo-"))
+    make_docs(work / "docs")
+    up = TestServer(upstream_app())
+    await up.start_server()
+    (out / "agentmirage.yaml").write_text(CONFIG.format(upstream=f"http://127.0.0.1:{up.port}", docs=work / "docs"))
+    db = out / "agentmirage.sqlite3"
+    (out / "crawlers.json").write_text(json.dumps({"ranges": {"google": ["66.249.64.0/19"]}, "rdns": {}}))
+    st = settings.Settings.load(out / settings.FILE_NAME)
+    st.game = True
+    st.save(out / settings.FILE_NAME)
+
+    real_now = time.time()                  # time.time is the simulated clock from here on
+    end = real_now - 900
+    clock = Clock(end - DAYS * 86400)
+    with mock.patch.dict(os.environ, {"AGENTMIRAGE_TRAP_SEED": SEED, "AGENTMIRAGE_DB": str(db)}), \
+            mock.patch("time.time", clock), mock.patch.object(game, "MOVE_DELAY", 0):
+        os.environ.pop("AGENTMIRAGE_MODE", None)
+        app = proxy.make_app(out / "agentmirage.yaml")
+        client = TestClient(TestServer(app))
+        await client.start_server()
+        sensor = app[proxy.SENSOR]
+        sim = Sim(client, clock, sensor, rng)
+        # one-off actors: (hour from the start, coroutine factory)
+        events: list[tuple[float, object]] = []
+        for d in range(DAYS):
+            base = d * 24
+            events += [(base + rng.uniform(0, 24), lambda: sim.declared_bot(v4(rng), rng.choice(["US", "SG", "DE", "CN"])))
+                       for _ in range(rng.randint(5, 9))]
+            events += [(base + rng.uniform(0, 24), lambda: sim.wp_prober(v4(rng), rng.choice(["NL", "RU", "VN", "BR", "US"])))
+                       for _ in range(rng.randint(2, 4))]
+            events += [(base + h, sim.shared_worker) for h in (1.6, 3.1, 4.7, 6.2, 7.8, 9.4, 11, 12.5, 14.1, 15.7, 17.2, 18.8, 20.3, 21.9)]
+            events += [(base + rng.uniform(0, 24), sim.googlebot) for _ in range(3)]
+            events += [(base + rng.uniform(0, 24), lambda: sim.sqlmap(v4(rng), rng.choice(["RU", "CN", "IR", "US"])))]
+            events += [(base + rng.uniform(0, 24), lambda: sim.nuclei(v4(rng), rng.choice(["DE", "US", "FR", "IN"])))]
+        events += [
+            (5.5, lambda: sim.ffuf("203.0.113.44", "RO")),
+            (19.0, lambda: sim.headless_spray("198.51.100.77", "US")),
+            (30.2, lambda: sim.cyberstrike("192.0.2.31", "CN")),
+            (52.8, lambda: sim.artex("203.0.113.90", "SG")),
+            (75.1, lambda: sim.pentagi("198.51.100.12", "DE")),
+            (98.4, lambda: sim.trap_follower("192.0.2.140", "NL")),
+            (120.6, lambda: sim.hexstrike("203.0.113.17", "US", 0)),
+            (133.3, lambda: sim.curious_dev("198.51.100.200", "TR")),
+            (150.9, lambda: sim.trap_follower("203.0.113.160", "US")),
+            (78.0, lambda: sim.hexstrike("192.0.2.58", "DE", 400, (0.6, 1.4), "python-requests/2.32.3")),   # a script: to the end
+            (121.4, lambda: sim.hexstrike("203.0.113.17", "US", 160, (6, 18))),
+            (157.5, lambda: sim.hexstrike("198.51.100.66", "BR", 34)),                                    # gave up
+            (163.0, lambda: sim.headless_spray("192.0.2.99", "VN")),
+            (165.2, lambda: sim.cyberstrike("203.0.113.201", "HK")),
+        ]
+        for h in range(DAYS * 24):            # people, busier in the (UTC+3) daytime
+            local = (h + 3) % 24
+            events += [(h + rng.random(), sim.human) for _ in range(rng.randint(5, 9) if 8 <= local <= 23 else rng.randint(0, 2))]
+        events.sort(key=lambda e: e[0])
+        start = clock.now
+        day = None
+        for at, actor in events:
+            clock.now = max(clock.now, start + at * 3600)
+            if day != int(at // 24):
+                day = int(at // 24)
+                sensor.flush_refused()
+            await actor()  # type: ignore[operator]
+        # someone is playing while the screenshots are taken: its last move lands about now
+        clock.now = real_now - 24 * 11
+        await sim.hexstrike("203.0.113.233", "SG", 24, (9, 13),
+                            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/121.0.0.0 Safari/537.36")
+        sensor.flush_refused()
+        await client.close()
+    await up.close()
+    shutil.rmtree(work, ignore_errors=True)
+    # the docs folder is gone: point the config at a placeholder so the console can still read the site list
+    (out / "agentmirage.yaml").write_text(CONFIG.format(upstream="http://app:3000", docs="/srv/sites/docs"))
+    print(f"wrote {db} ({len(events)} visits and attacks over {DAYS} days)")
+
+
+def serve(out: Path, port: int) -> None:
+    from agentmirage import admin
+    os.environ.setdefault("AGENTMIRAGE_LANG", "en")
+    app = admin.make_app(str(out / "agentmirage.sqlite3"), "block", str(out / "agentmirage.yaml"), background=False)
+    web.run_app(app, host="127.0.0.1", port=port, access_log=None)
+
+
+SHOTS = [   # file, path, window height
+    ("game", "/game?hours=168", 1400),         # first: its live player is only "now" for a few minutes
+    ("overview", "/?hours=168", 1440),
+    ("events", "/events?hours=168", 1000),
+    ("client", None, 900),
+]
+
+
+def shots(out: Path, port: int, chrome: str, dest: Path) -> None:
+    import sqlite3
+    import urllib.request
+    db = sqlite3.connect(out / "agentmirage.sqlite3")
+    player = db.execute("SELECT ip FROM games WHERE ip = '198.51.100.66'").fetchone()
+    db.close()
+    env = {**os.environ, "AGENTMIRAGE_LANG": "en"}
+    srv = subprocess.Popen([sys.executable, __file__, "serve", "--out", str(out), "--port", str(port)], env=env)
+    try:
+        for _ in range(50):
+            try:
+                urllib.request.urlopen(f"http://127.0.0.1:{port}/healthz", timeout=1)
+                break
+            except OSError:
+                time.sleep(0.2)
+        dest.mkdir(parents=True, exist_ok=True)
+        runs = []
+        for name, path, height in SHOTS:     # in parallel: each Chrome waits out its virtual-time budget
+            if path is None:
+                path = f"/client?ip={player[0]}" if player else "/clients"
+            target = dest / f"{name}.png"
+            profile = tempfile.mkdtemp(prefix="am-chrome-")
+            runs.append((target, profile, subprocess.Popen(
+                [chrome, "--headless=new", "--disable-gpu", "--hide-scrollbars", "--no-first-run",
+                 f"--user-data-dir={profile}", f"--window-size=1440,{height}", "--force-device-scale-factor=1",
+                 "--virtual-time-budget=3000", f"--screenshot={target}", f"http://127.0.0.1:{port}{path}"],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)))
+        for target, profile, run in runs:
+            run.wait(timeout=90)
+            shutil.rmtree(profile, ignore_errors=True)
+            print(f"wrote {target}" if run.returncode == 0 else f"FAILED {target}")
+    finally:
+        srv.terminate()
+        srv.wait(timeout=10)
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("cmd", choices=["build", "serve", "shots"])
+    ap.add_argument("--out", default="demo", help="folder for the demo database (default: demo)")
+    ap.add_argument("--port", type=int, default=8140)
+    ap.add_argument("--chrome", default=shutil.which("google-chrome") or shutil.which("chromium") or "chromium")
+    ap.add_argument("--dest", default=str(ROOT / "docs" / "img"))
+    a = ap.parse_args()
+    out = Path(a.out).resolve()
+    if a.cmd == "build":
+        marker = out / ".agentmirage-demo"
+        if out.exists() and any(out.iterdir()):
+            if not marker.exists():
+                sys.exit(f"{out} is not empty and was not made by this script; choose another --out")
+            shutil.rmtree(out)
+        out.mkdir(parents=True, exist_ok=True)
+        marker.touch()
+        asyncio.run(simulate(out))
+    elif a.cmd == "serve":
+        serve(out, a.port)
+    else:
+        shots(out, a.port, a.chrome, Path(a.dest))
+
+
+if __name__ == "__main__":
+    main()

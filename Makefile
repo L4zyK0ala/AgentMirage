@@ -3,7 +3,7 @@ export PATH := $(NODE_BIN):$(PATH)
 export WRANGLER_SEND_METRICS := false
 PY ?= .venv/bin/python
 
-.PHONY: compile check test test-py test-js dev venv up logs setup
+.PHONY: compile check test test-py test-js dev venv up logs setup demo screenshots
 
 compile:            ## validate agentmirage/rules/catalog.yaml and regenerate edge/src/generated/
 	$(PY) -m agentmirage compile
@@ -32,6 +32,12 @@ up:                 ## build and start what `agentmirage setup` wrote to $(DEPLO
 
 logs:
 	sudo docker compose -f $(DEPLOY)/docker-compose.yml --env-file $(DEPLOY)/.env logs -f --tail 50 proxy
+
+demo:               ## a week of synthetic traffic in demo/, then the console on 127.0.0.1:8140
+	$(PY) tools/demo.py build && $(PY) tools/demo.py serve
+
+screenshots:        ## rebuild the demo and retake docs/img/*.png (needs Chrome or Chromium)
+	$(PY) tools/demo.py build && $(PY) tools/demo.py shots
 
 setup:              ## interactive setup wizard
 	$(PY) -m agentmirage setup

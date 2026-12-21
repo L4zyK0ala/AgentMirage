@@ -287,13 +287,30 @@ def world_map(rows: list[dict[str, Any]]) -> str:
             f'<div class="lg">{t("Clients:", "İstemci:")} {legend}<span>{extra}</span></div></div>')
 
 
+# Too small for the 110m map, but common in traffic: named in the table all the same.
+SMALL_COUNTRIES = {
+    "SG": ("Singapore", "Singapur"), "HK": ("Hong Kong", "Hong Kong"), "MO": ("Macau", "Makao"),
+    "BH": ("Bahrain", "Bahreyn"), "MT": ("Malta", "Malta"),
+    "MC": ("Monaco", "Monako"), "LI": ("Liechtenstein", "Lihtenştayn"), "AD": ("Andorra", "Andorra"),
+    "SM": ("San Marino", "San Marino"), "MV": ("Maldives", "Maldivler"), "MU": ("Mauritius", "Mauritius"),
+    "SC": ("Seychelles", "Seyşeller"), "GI": ("Gibraltar", "Cebelitarık"), "IM": ("Isle of Man", "Man Adası"),
+    "JE": ("Jersey", "Jersey"), "GG": ("Guernsey", "Guernsey"), "BB": ("Barbados", "Barbados"),
+}
+
+
 def country_table(rows: list[dict[str, Any]], limit: int = 10) -> str:
     if not rows:
         return _empty(t("No country data.", "Ülke bilgisi yok."))
     names = {c["c"]: (c["tr"] if lang() == "tr" else c["n"]) for c in world()["countries"]}
+    names.update({c: (tr if lang() == "tr" else en) for c, (en, tr) in SMALL_COUNTRIES.items()})
+
+    def cell(code: str) -> str:
+        link = f'<a class="ipl" href="/events?{urlencode({"country": code})}">'
+        if code in names:
+            return f'{link}{_e(names[code])}</a> <span class="muted mono">{_e(code)}</span>'
+        return f'{link}<span class="mono">{_e(code)}</span></a>'      # unknown name: the code once, not twice
     body = "".join(
-        f'<tr><td><a class="ipl" href="/events?{urlencode({"country": r["country"]})}">{_e(names.get(r["country"], r["country"]))}</a> '
-        f'<span class="muted mono">{_e(r["country"])}</span></td><td class="num">{r["clients"]}</td>'
+        f'<tr><td>{cell(r["country"])}</td><td class="num">{r["clients"]}</td>'
         f'<td class="num">{r["events"]}</td><td class="num">{r["refused"] or 0}</td></tr>' for r in rows[:limit])
     heads = [t("Country", "Ülke"), t("Clients", "İstemci"), t("Events", "Olay"), t("Refused", "Reddedilen")]
     return ("<div class='scroll'><table class='tbl-countries'><thead><tr>" + "".join(f"<th>{h}</th>" for h in heads)

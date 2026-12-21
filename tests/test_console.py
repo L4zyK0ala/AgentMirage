@@ -180,6 +180,30 @@ class Effective(unittest.TestCase):
             settings.network("x")
 
 
+
+class Pieces(unittest.TestCase):
+    def test_timeline_labels_a_week_by_day_and_a_day_by_hour(self):
+        import re
+        from agentmirage import console
+        start = 1_766_300_000
+        def labels(n, size):
+            soc = {"timeline": [{"start": start + i * size, "block": 1} for i in range(n)], "bucket_seconds": size}
+            return re.findall(r'text-anchor="middle">([^<]+)</text>', console._timeline(soc))
+        week, day = labels(28, 6 * 3600), labels(24, 3600)
+        self.assertTrue(all(re.fullmatch(r"\d\d\.\d\d", x) for x in week), week)
+        self.assertEqual(len(set(week)), len(week))           # not the same hour every day
+        self.assertTrue(all(re.fullmatch(r"\d\d:\d\d", x) for x in day), day)
+
+    def test_small_countries_are_named_and_unknown_codes_shown_once(self):
+        from agentmirage import pages
+        from agentmirage.i18n import set_lang
+        set_lang("en")
+        html = pages.country_table([{"country": "SG", "clients": 3, "events": 4, "refused": 2},
+                                    {"country": "XK", "clients": 1, "events": 1, "refused": 0}])
+        self.assertIn("Singapore", html)
+        self.assertEqual(html.count(">XK<"), 1)
+
+
 if __name__ == "__main__":
     unittest.main()
 

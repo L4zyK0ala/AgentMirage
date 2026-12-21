@@ -20,6 +20,31 @@ ve onları durdurmanın bir yolunu verir.
 > bir başlangıç noktası sayın: engellemeden önce kendi loglarınızda (`replay`) ve izleme modunda
 > deneyin.
 
+![AgentMirage konsolu: bir haftalık trafik, ülkelere göre engellenen istemciler, olay zaman çizelgesi ve tetiklenen kurallar](docs/img/overview.png)
+
+<details>
+<summary>Diğer ekran görüntüleri: oyun tuzağı, olay kaydı, tek istemci</summary>
+
+**Oyun tuzağı.** Engellenen araçlar, hedefine ulaşılamayan sahte bir operatör girişine yönlendirilir. Konsol
+şu an kimin oynadığını, ne kadar süredir oynadığını ve hamleleri bir betiğin mi yoksa bir modelin mi
+seçtiğini gösterir.
+
+![Oyun tuzağı sayfası: canlı oynayan bir ajan ve hafta boyunca dört oyuncu](docs/img/game.png)
+
+**Olaylar.** Puan alan her istek; sonucu (engellendi, geçti, tuzağa düştü), önem düzeyi ve tetiklediği
+kurallarla.
+
+![Engellenen çerçeve, tarayıcı ve yoklama isteklerini gösteren olay kaydı](docs/img/events.png)
+
+**Tek istemci.** Bir HexStrike ajanı: ilk isteğinde reddedildi, sonra oyun tuzağına düştü.
+
+![Tek istemci: önce engellenen, sonra oyun tuzağında oynayan bir yapay zekâ saldırı çerçevesi](docs/img/client.png)
+
+Ekran görüntüleri, gerçek sensörün puanladığı sentetik trafikten oluşan bir demo veritabanından alındı
+(`tools/demo.py`); adresler belgeler için ayrılmış aralıklardan. Arayüz İngilizce; konsol Türkçe de
+çalışır (`AGENTMIRAGE_LANG=tr`).
+</details>
+
 ## Ne yapar
 
 Her istek üç katmandan puan alır. Puanlar istemci IP'si başına toplanır ve 6 saatte yarıya
@@ -54,6 +79,17 @@ agentmirage replay --ip-from x_forwarded_for --trusted 10.0.0.0/8 lb-access.log 
 İzlenecek, şüpheli sayılacak ya da engellenecek istemcileri, görülen YZ çerçevesi
 işaretlerini ve tetiklenen kuralları görürsünüz. `--db replay.sqlite3` eklerseniz sonuçları
 `agentmirage admin --db replay.sqlite3 --host 127.0.0.1` ile SOC ekranında açabilirsiniz.
+
+## Önce konsolu görün
+
+Site ya da Docker gerekmez: gerçek sensörün puanladığı bir haftalık sentetik trafik üretin ve konsolu onunla
+açın.
+
+```bash
+git clone https://github.com/L4zyK0ala/AgentMirage && cd AgentMirage
+pip install -r requirements.txt
+python tools/demo.py build && python tools/demo.py serve      # sonra http://127.0.0.1:8140 adresini açın
+```
 
 ## Kurulum sihirbazı
 

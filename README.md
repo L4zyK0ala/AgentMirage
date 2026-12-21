@@ -19,6 +19,28 @@ stop them.
 > source and must pass the shared test vectors in both engines, but treat the catalog as a
 > starting point: run it over your own logs (`replay`) and in observe mode before you block.
 
+![The AgentMirage console: a week of traffic, blocked clients by country, the event timeline and the rules that fired](docs/img/overview.png)
+
+<details>
+<summary>More screenshots: the game trap, the event log, one client</summary>
+
+**Game trap.** Blocked tools are sent to a fake operator sign-in whose target can not be reached. The
+console shows who is playing right now, for how long, and whether a script or a model picks the moves.
+
+![Game trap page with one agent playing live and four players over the week](docs/img/game.png)
+
+**Events.** Every scored request with its result (blocked, passed, trapped), severity and the rules it hit.
+
+![Event log with blocked framework, scanner and probe requests](docs/img/events.png)
+
+**One client.** A HexStrike agent: refused at the first request, then trapped by the game.
+
+![One client: an AI attack framework that was blocked and then played the game trap](docs/img/client.png)
+
+The screenshots come from a demo database of synthetic traffic, scored by the real sensor
+(`tools/demo.py`); the addresses are from documentation ranges.
+</details>
+
 ## What it does
 
 Every request gets points from three layers; points add up per client IP and halve every
@@ -52,6 +74,17 @@ agentmirage replay --ip-from x_forwarded_for --trusted 10.0.0.0/8 lb-access.log 
 You get the clients that would have been watched, suspected or blocked, the AI framework
 markers seen, and the rules that fired. Add `--db replay.sqlite3` and open the results in the
 SOC console with `agentmirage admin --db replay.sqlite3 --host 127.0.0.1`.
+
+## See the console first
+
+No site and no Docker needed: build a week of synthetic traffic (scored by the real sensor) and open the
+console on it.
+
+```bash
+git clone https://github.com/L4zyK0ala/AgentMirage && cd AgentMirage
+pip install -r requirements.txt
+python tools/demo.py build && python tools/demo.py serve      # then open http://127.0.0.1:8140
+```
 
 ## Setup wizard
 
