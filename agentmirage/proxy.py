@@ -30,7 +30,7 @@ from aiohttp import ClientError, ClientSession, ClientTimeout, WSMsgType, web
 from multidict import CIMultiDict, CIMultiDictProxy
 from urllib.parse import unquote
 
-from . import blocklist, bots, catalog, env, game, settings, syslog_out, webhook
+from . import blocklist, bots, campaigns, catalog, env, fingerprint, game, llm_guard, redis_state, settings, syslog_out, tarpit, webhook
 from .deception import decoy_env, inject_comment, robots_with_trap, trap_body, traps_for
 from .engine import Event, IpState, Request as EngineRequest, Rules, ua_family
 from .static import StaticSite, file_bytes, is_html
@@ -121,6 +121,7 @@ class Site:
     disable: list[str] = field(default_factory=list)   # rule ids off for this site (config, or settings.json)
     payloads: str = "score"       # "refuse": a strict_rules payload is refused on the first request
     payload_exempt: list[str] = field(default_factory=list)   # path prefixes where honest input looks hostile
+    ai_endpoints: list[str] = field(default_factory=list)     # path prefixes for LLM/MCP prompt-injection & DoS guard
 
 
 @dataclass
@@ -135,6 +136,7 @@ class Config:
     sites: list[Site] = field(default_factory=list)
     syslog: syslog_out.SyslogConfig = field(default_factory=syslog_out.SyslogConfig)
     webhook: webhook.WebhookConfig = field(default_factory=webhook.WebhookConfig)
+    redis_url: str | None = None
 
     @staticmethod
     def load(path: str | Path, compiled: dict[str, Any]) -> "Config":
@@ -159,6 +161,9 @@ class Config:
             exempt = s.get("payload_exempt") or []
             if not (isinstance(exempt, list) and all(isinstance(x, str) and x.startswith("/") for x in exempt)):
                 raise ValueError(f"site {name}: payload_exempt must be a list of paths starting with /")
+            ai_eps = s.get("ai_endpoints") or []
+            if not (isinstance(ai_eps, list) and all(isinstance(x, str) and x.startswith("/") for x in ai_eps)):
+                raise ValueError(f"site {name}: ai_endpoints must be a list of paths starting with /")
             sites.append(Site(
                 name=name,
                 hosts=[h.lower() for h in s["hosts"]],
@@ -171,6 +176,7 @@ class Config:
                 disable=list(s.get("disable") or []),
                 payloads=s.get("payloads", "score"),
                 payload_exempt=list(exempt),
+                ai_endpoints=list(ai_eps),
             ))
         return Config(
             mode=mode,
@@ -183,6 +189,7 @@ class Config:
             sites=sites,
             syslog=syslog_out.SyslogConfig.from_env(syslog_out.SyslogConfig.from_dict(raw.get("syslog"))),
             webhook=webhook.WebhookConfig.from_env(webhook.WebhookConfig.from_dict(raw.get("webhook"))),
+            redis_url=env("REDIS_URL", raw.get("redis_url")),
         )
 
 
@@ -208,8 +215,13 @@ class Sensor:
                      "sites": {s.name: (s.bots, list(s.disable)) for s in cfg.sites}}
         self.syslog = syslog_out.SyslogSender(cfg.syslog)
         self.webhook = webhook.WebhookSender(cfg.webhook)
+        self.redis = redis_state.RedisState(cfg.redis_url) if cfg.redis_url else None
+        self.ja4h_tracker = fingerprint.Ja4hTracker()
+        self.ht_tracker = campaigns.HoneytokenTracker()
+        self.ai_rate = llm_guard.AiRateTracker()
         self.mode = cfg.mode
         self.game_on = False
+        self.tarpit_on = False
         self.refused: dict[tuple[str, str, str], list[Any]] = {}     # (day, site, ip) -> [n, category, country]
         self.traffic = Traffic()
         self.arcade = game.Arcade(self.store)
@@ -225,11 +237,13 @@ class Sensor:
 
     @staticmethod
     def _extend(rules: Rules | None) -> None:
-        """Rules the catalog does not hold: the bot policy's hit, the console's manual block, the game trap's hits."""
+        """Rules the catalog does not hold: bot policy, manual block, game trap, JA4H, API tarpit, LLM/MCP guard."""
         assert rules is not None
         rules.index[bots.RULE_ID] = bots.RULE
         rules.index[MANUAL_RULE["id"]] = MANUAL_RULE
-        rules.index.update({r["id"]: r for r in game.RULES})
+        rules.index[fingerprint.RULE_ID] = fingerprint.RULE
+        rules.index[tarpit.RULE_ID] = tarpit.RULE
+        rules.index.update({r["id"]: r for r in (*game.RULES, *llm_guard.RULES)})
         for cat in (bots.CATEGORY, MANUAL_RULE["category"]):
             if cat not in rules.categories:   # appended: stored ranks of the other categories stay valid
                 rules.categories.append(cat)
@@ -241,6 +255,7 @@ class Sensor:
         st = self.settings.current
         self.mode = st.mode if st.mode in ("observe", "block") else self.base["mode"]
         self.game_on = st.game is True
+        self.tarpit_on = st.tarpit is True
         extra = []
         for text in st.allow_ips:
             try:
@@ -284,6 +299,8 @@ class Sensor:
         st = self.states.get(ip)
         if st is None:
             st = IpState()
+            if self.redis is not None:
+                st = self.redis.merge_load(ip, st)
             self.states[ip] = st
             while len(self.states) > MAX_STATES:
                 self.states.popitem(last=False)
@@ -477,15 +494,40 @@ class Sensor:
         body, body_complete = await self.read_small_body(request, rules.limits["body"])
         body_text = body[:rules.limits["body"]].decode("utf-8", "replace") if body else ""
         raw_path, _, raw_query = request.raw_path.partition("?")
+        fp = fingerprint.ja4h(request.method, request.headers.items())
         ereq = EngineRequest(
             method=request.method, path=raw_path, query=raw_query,
             user_agent=ua, header_names=list(request.headers.keys()), body=body_text,
         )
         hits, marks = rules.match(ereq)
+        if site.ai_endpoints and request.path.startswith(tuple(site.ai_endpoints)):
+            for lid in llm_guard.inspect_ai_request(raw_query + "\n" + body_text):
+                if lid not in hits:
+                    hits.append(lid)
+            if self.ai_rate.check(ip, now) and llm_guard.TOKEN_DOS_ID not in hits:
+                hits.append(llm_guard.TOKEN_DOS_ID)
         refused_bot = kind == "bot" and (site.bots == "block" or (site.bots == "hostile" and claimed is not None))
         if refused_bot:
             hits.append(bots.RULE_ID)
+        if hits and self.ja4h_tracker.record(fp, ip, now) and fingerprint.RULE_ID not in hits:
+            hits.append(fingerprint.RULE_ID)
         nav = rules.is_framework(ereq)
+
+        tp_prefix = None if verdict else (tarpit.tarpit_prefix(self.cfg.trap_seed, site.name) if self.tarpit_on else None)
+        if tp_prefix and request.path.startswith(tp_prefix):
+            assert self.cfg.trap_seed is not None
+            hits.append(tarpit.RULE_ID)
+            cursor = request.query.get("cursor", "") if hasattr(request, "query") else ""
+            payload, ctype = tarpit.page_response(self.cfg.trap_seed, site.name, request.path[len(tp_prefix):], cursor, self.notice)
+            st = self.state(ip)
+            self.observe(site, request, ip, ua, hits, marks, 200, st, now, plain=True, ja4h=fp)
+            try:
+                self.store.add_tarpit(day_of(now), site.name, len(payload))
+            except Exception:
+                log.exception("tarpit counter write failed")
+            await asyncio.sleep(tarpit.HOLD_SECONDS)
+            return web.Response(status=200, body=payload, headers={
+                "Content-Type": ctype, "Cache-Control": "no-store", "X-Robots-Tag": "noindex, nofollow"})
 
         trap = None
         if traps:
@@ -500,8 +542,11 @@ class Sensor:
         if self.honeytokens:
             # Any site's honeytoken counts: loot from the blog's decoy used against the API is the point.
             haystack = "\n".join([request.raw_path, *request.headers.values(), body_text])
-            if any(tok in haystack for tok in self.honeytokens):
-                hits.append("deception.honeytoken")
+            for tok in self.honeytokens:
+                if tok in haystack:
+                    hits.append("deception.honeytoken")
+                    self.ht_tracker.note_used(tok, ip, site.name, now)
+                    break
 
         st = self.state(ip)
         cleared = self.clears.get(ip)
@@ -525,7 +570,7 @@ class Sensor:
                     and not request.path.startswith(tuple(site.payload_exempt))):
                 refuse = True
             if refuse:
-                self.observe(site, request, ip, ua, hits, marks, 403, st, now, nav, refused_bot)
+                self.observe(site, request, ip, ua, hits, marks, 403, st, now, nav, refused_bot, ja4h=fp)
                 self.count_refused(site, request, ip, st, now)
                 resp403 = self.refusal(traps, rules, ua, hits)
                 if verdict:
@@ -539,6 +584,7 @@ class Sensor:
         elif trap == "env":
             assert traps is not None
             hits.append(DECOY_HIT)
+            self.ht_tracker.note_issued(traps.honeytoken, ip, site.name, now)
             resp = web.Response(body=decoy_env(traps, self.notice, self.game_on), headers={
                 "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store",
                 "X-Robots-Tag": "noindex, nofollow"})
@@ -547,11 +593,11 @@ class Sensor:
         else:
             resp = await self.serve(request, site, traps, ip, body, body_complete)
 
-        self.observe(site, request, ip, ua, hits, marks, resp.status, st, now, nav, refused_bot)
+        self.observe(site, request, ip, ua, hits, marks, resp.status, st, now, nav, refused_bot, ja4h=fp)
         return resp
 
     def observe(self, site: Site, request: web.Request, ip: str, ua: str, hits: list[str], marks: list[str],
-                status: int, st: IpState, now: float, nav: bool = False, plain: bool = False) -> None:
+                status: int, st: IpState, now: float, nav: bool = False, plain: bool = False, ja4h: str | None = None) -> None:
         """Score and record one request. ``plain`` skips the behaviour rules (a refused bot, a move in the game)."""
         assert site.rules is not None
         path = request.path[:512]
@@ -565,11 +611,13 @@ class Sensor:
             return
         ev = {"site": site.name, "ip": ip, "t": now, "method": request.method, "path": path, "status": status,
               "ua": ua, "family": ua_family(ua), "country": request.headers.get("cf-ipcountry"),
-              "ray": request.headers.get("cf-ray")}
+              "ray": request.headers.get("cf-ray"), "ja4h": ja4h}
         try:
             self.store.record_and_save(ev, res, ip, st)
         except Exception:  # never let bookkeeping take the site down
             log.exception("store write failed")
+        if self.redis is not None and not shared:
+            self.redis.save(ip, st)
         self.syslog.emit(ev, res)
         if st.blocked_until > now and not shared and not _in(ip, self.allow):
             self.webhook.notify_blocked(
@@ -813,6 +861,8 @@ def make_app(config_path: str | Path, verdict_port: int = 0, verdict_host: str =
         sensor.write_blocklist()
         if sensor.session:
             await sensor.session.close()
+        if sensor.redis:
+            sensor.redis.close()
         sensor.syslog.close()
         sensor.webhook.close()
         sensor.store.close()

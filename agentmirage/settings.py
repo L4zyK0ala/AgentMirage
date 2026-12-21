@@ -45,6 +45,8 @@ class Settings:
     crawlers_off: list[str] = field(default_factory=list)
     previews: bool = True
     game: bool = False
+    tarpit: bool = False
+    community_share: bool = False
     signatures: list[dict[str, Any]] = field(default_factory=list)
     syslog: dict[str, Any] = field(default_factory=dict)
     webhook: dict[str, Any] = field(default_factory=dict)
@@ -151,4 +153,5 @@ def effective(base_mode: str, config: dict[str, Any], s: Settings) -> dict[str, 
     return {"mode": s.mode if s.mode in ("observe", "block") else base_mode, "base_mode": base_mode,
             "allow_base": [str(x) for x in config.get("allow_ips") or []], "allow_extra": list(s.allow_ips),
             "sites": sites, "syslog": eff_syslog.to_dict(), "syslog_enabled": eff_syslog.enabled,
-            "webhook": eff_wh.public_dict(), "webhook_cfg": eff_wh.to_dict(), "webhook_enabled": eff_wh.enabled}
+            "webhook": eff_wh.public_dict(), "webhook_cfg": eff_wh.to_dict(), "webhook_enabled": eff_wh.enabled,
+            "tarpit": s.tarpit is True, "community_share": s.community_share is True}

@@ -49,9 +49,9 @@ keeps it blocked for 24 h).
 
 | Layer | Examples |
 |---|---|
-| **Signatures** | framework User-Agents and payload markers (HexStrike, CyberStrikeAI, ARTEX forks), the scanners they drive (sqlmap, nmap NSE, ffuf, nuclei...), SQLi / XSS / SSTI / SSRF / out-of-band callback payloads, `.env` and `.git` probes |
-| **Behaviour** | 3+ client types from one IP within a minute, burst-then-pause rhythm (the model thinking), 404 sprays, API spec fetch followed by a path spray, retry-until-200, several attack classes in one session, PentAGI's double fetch, HexStrike's browser-then-requests pair |
-| **Deception** | a path planted only in an HTML comment, a path listed only in `robots.txt`, a decoy `/.env` with a honeytoken that is recognised wherever it is used later, a plain-text notice telling automated agents the target is not authorised, and an optional **game trap**: a fake operator sign-in that asks for a score nobody can reach, with a live view of who is playing and for how long |
+| **Signatures** | framework User-Agents and payload markers (HexStrike, CyberStrikeAI, ARTEX forks), the scanners they drive (sqlmap, nmap NSE, ffuf, nuclei...), SQLi / XSS / SSTI / SSRF / out-of-band callback payloads, `.env` and `.git` probes, plus optional **LLM / MCP endpoint guard** (`ai_endpoints`: prompt injection, MCP tool abuse, OWASP LLM10 token DoS) |
+| **Behaviour** | 3+ client types from one IP within a minute, burst-then-pause rhythm (the model thinking), 404 sprays, API spec fetch followed by a path spray, retry-until-200, several attack classes in one session, **JA4H HTTP fingerprinting** (catches rotating-IP botnets sharing one HTTP stack) and **cross-IP campaign correlation** (`/24` subnet bursts & honeytoken chains) |
+| **Deception** | a path planted only in an HTML comment, a path listed only in `robots.txt`, a decoy `/.env` with a honeytoken recognised across all sites, an optional **infinite fake OpenAPI / API tarpit** (`/api-docs/<hmac>/`) with endless pagination, and an optional **game trap**: a fake operator sign-in that asks for a score nobody can reach |
 
 Why not just block names? Because names only catch default installs. PentAGI's UA never
 reaches targets, Cairn has no marker at all (it drives Claude Code / Codex inside Kali), ARTEX
@@ -134,9 +134,9 @@ A sensible order for an ISP, a hosting company or any multi-node setup:
 3. The **sensor** in observe mode behind the existing proxy chain (`reverse-proxy` scenario,
    `client_ip.header: x-forwarded-for` with your balancers as `trusted_proxies`).
 
-Today the sensor keeps per-IP state in one process, so every node scores what it sees. Shared
-state (Redis) and an OpenResty/Lua sensor are on the roadmap; until then run one sensor per
-traffic path, or start with replay and export.
+For multi-node setups, set `AGENTMIRAGE_REDIS_URL` (e.g. `redis://:pass@redis:6379/0`) to share
+per-IP scores and block windows across proxy instances via the built-in zero-dependency RESP2
+client (fails open to local memory if Redis is unreachable).
 
 ## Shared addresses
 
@@ -211,6 +211,13 @@ The map uses country outlines from Natural Earth (public domain; `tools/build_wo
 * **Step-by-step product playbooks & scripts:** see [docs/INTEGRATION.md](docs/INTEGRATION.md#step-by-step-product-playbooks)
   and [`contrib/`](contrib/) for FortiGate, Palo Alto, pfSense/OPNsense, Cloudflare, AWS WAF,
   HAProxy, nginx, Kubernetes NGINX Ingress / Envoy, `nftables` and Wazuh.
+* **Prometheus `/metrics` & Grafana:** scrape `/metrics` on the admin server (optionally protected
+  with `AGENTMIRAGE_METRICS_TOKEN`) for refusal rates, rule hits, active blocks, and estimated AI
+  tokens/seconds wasted in the game trap and API tarpit; import
+  [`contrib/grafana/agentmirage-dashboard.json`](contrib/grafana/agentmirage-dashboard.json).
+* **MirageNet (opt-in community intel):** enable in **Settings & SIEM** to publish an anonymized
+  `/feed/community.json` bundle (approved markers & JA4H botnets only — never IPs, sites or paths),
+  or set `AGENTMIRAGE_COMMUNITY_FEED` to pull community proposals.
 * **OWASP coverage:** see [docs/OWASP.md](docs/OWASP.md) for the rule mapping to OWASP Top 10:2025,
   API Security Top 10:2023 and Automated Threats (OAT).
 

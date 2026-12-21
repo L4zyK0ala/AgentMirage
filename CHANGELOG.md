@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- **JA4H HTTP fingerprinting & Cross-IP campaigns** (`agentmirage/fingerprint.py`, `agentmirage/campaigns.py`):
+  computes proxy-stripped JA4H fingerprints, flags rotating-IP botnets (`client.distributed_fingerprint`),
+  tracks cross-IP honeytoken reuse chains, and highlights `/24` (`/48`) subnet campaigns & JA4H clusters
+  on `/clients`.
+- **Deception 2.0 — Infinite fake OpenAPI / API tarpit** (`agentmirage/tarpit.py`): opt-in deterministic
+  OpenAPI 3.1 + endless `next_cursor` pagination under `/api-docs/<hmac>/` (`deception.api_tarpit`).
+- **AI Application Layer Guard** (`agentmirage/llm_guard.py`): per-site `ai_endpoints` protection against
+  prompt injection (`llm.prompt_injection`), MCP tool abuse (`llm.mcp_abuse`), and Model DoS (`llm.token_dos`).
+- **MirageNet opt-in community threat intelligence** (`agentmirage/community.py`): anonymized
+  `/feed/community.json` export (no IPs, sites, or paths) and `AGENTMIRAGE_COMMUNITY_FEED` ingestion.
+- **Enterprise scale & observability** (`agentmirage/redis_state.py`, `agentmirage/metrics.py`): zero-dependency
+  Redis/Valkey RESP2 shared IP state (`AGENTMIRAGE_REDIS_URL`), Prometheus `/metrics` endpoint
+  (optional `AGENTMIRAGE_METRICS_TOKEN`), and ready-to-import Grafana dashboard (`contrib/grafana/agentmirage-dashboard.json`).
 - Modern WAF console redesign with a new shield+mirage SVG logo, categorized dark-slate sidebar,
   full-text log search (`q`), method/status filters, quick-filter chips, and CSV/JSONL export
   (`/events/export.csv`, `/events/export.jsonl`).

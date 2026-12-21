@@ -541,8 +541,34 @@ def events_page(ctx: Ctx, rows: list[dict[str, Any]], total: int, filters: dict[
                  t("Search, filter, and export scored WAF requests", "Puanlanan WAF isteklerini arayın, süzün ve dışa aktarın"), body)
 
 
-def clients_page(ctx: Ctx, s: dict[str, Any]) -> str:
-    body = f'<div class="grid">{_panel(t("Clients above the watch level", "İzleme düzeyinin üstündeki istemciler"), actors(ctx, s, 50), "c12", t("top 50 by score", "puana göre ilk 50"))}</div>'
+def clients_page(ctx: Ctx, s: dict[str, Any], subnets: list[dict[str, Any]] | None = None,
+                 fingerprints: list[dict[str, Any]] | None = None) -> str:
+    extra = ""
+    if subnets or fingerprints:
+        sub_html = _empty(t("No coordinated /24 or /48 subnet bursts in this range.", "Bu aralıkta koordineli /24 veya /48 alt ağ saldırısı yok."))
+        if subnets:
+            srows = "".join(
+                f"<tr><td class='mono'><b>{_e(c['subnet'])}</b></td><td class='num'>{c['count']}</td>"
+                f"<td class='num'>{c['blocked']}</td><td>{_e(', '.join(c['countries']) or '—')}</td>"
+                f"<td class='muted' style='font-size:12px'>{_e(', '.join(c['categories']) or '—')}</td></tr>"
+                for c in subnets[:10])
+            sub_html = (f"<div class='scroll'><table><thead><tr><th>{t('Subnet', 'Alt ağ')}</th>"
+                        f"<th>{t('IPs', 'IP')}</th><th>{t('Blocked', 'Engelli')}</th><th>{t('Countries', 'Ülkeler')}</th>"
+                        f"<th>{t('Classes', 'Sınıflar')}</th></tr></thead><tbody>{srows}</tbody></table></div>")
+        fp_html = _empty(t("No rotating-IP JA4H fingerprint clusters detected.", "Dönen IP'li JA4H parmak izi kümesi görülmedi."))
+        if fingerprints:
+            frows = "".join(
+                f"<tr><td class='mono' style='font-size:11.5px'><b>{_e(f['ja4h'])}</b>"
+                f"<div class='ua muted' style='max-width:300px;-webkit-line-clamp:1'>{_e(f.get('sample_ua') or '')}</div></td>"
+                f"<td class='num'>{f['ips']}</td><td class='num'>{f['events']}</td><td class='num'>{f['refused'] or 0}</td></tr>"
+                for f in fingerprints[:10])
+            fp_html = (f"<div class='scroll'><table><thead><tr><th>JA4H</th><th>{t('Distinct IPs', 'Farklı IP')}</th>"
+                       f"<th>{t('Events', 'Olay')}</th><th>{t('Refused', '403')}</th></tr></thead><tbody>{frows}</tbody></table></div>")
+        extra = (f'<div class="grid">'
+                 f'{_panel(t("Coordinated subnet campaigns", "Koordineli alt ağ kampanyaları"), sub_html, "c6", t("≥3 suspect/blocked IPs", "≥3 şüpheli/engelli IP"))}'
+                 f'{_panel(t("JA4H rotating-IP clusters", "JA4H dönen-IP kümeleri"), fp_html, "c6", t("shared HTTP fingerprint", "ortak HTTP parmak izi"))}'
+                 f'</div>')
+    body = f'{extra}<div class="grid">{_panel(t("Clients above the watch level", "İzleme düzeyinin üstündeki istemciler"), actors(ctx, s, 50), "c12", t("top 50 by score", "puana göre ilk 50"))}</div>'
     return shell(ctx, "clients", t("Clients", "İstemciler"),
                  t("Open one to see its requests and act on it", "İsteklerini görmek ve işlem yapmak için birini açın"), body)
 
@@ -829,7 +855,24 @@ def settings_page(ctx: Ctx, eff: dict[str, Any], blocks: dict[str, float], histo
             "(X-AgentMirage-Signature: sha256=...). Cloudflare, AWS WAF, firewall API veya SOAR (n8n / Shuffle) için.") + "</p>"
     )
 
+    # -- Deception 2.0 (API Tarpit) & MirageNet Community Intel toggles
+    adv = (
+        f"<div class='body rowact' style='justify-content:space-between'>"
+        f"<div><b>{t('Infinite API Tarpit (Deception 2.0)', 'Sonsuz API Tuzağı (Aldatma 2.0)')}</b>"
+        f"<div class='muted' style='font-size:12px'>{t('Deterministic fake OpenAPI & endless pagination at /api-docs/<hmac>/ to drain autonomous agent budgets.', 'Otonom ajanların token bütçesini tüketmek için /api-docs/<hmac>/ altında sonsuz sahte OpenAPI ve sayfalama sunar.')}</div></div>"
+        f"{toggle(ctx, 'tarpit', bool(eff.get('tarpit')), {}, t('on', 'açık'), t('off', 'kapalı'))}</div>"
+        f"<div class='body rowact' style='justify-content:space-between;border-top:1px solid var(--line)'>"
+        f"<div><b>{t('MirageNet community feed (opt-in)', 'MirageNet topluluk akışı (isteğe bağlı)')}</b>"
+        f"<div class='muted' style='font-size:12px'>{t('Publish anonymized markers & JA4H botnets at /feed/community.json (never IPs, sites, or paths).', '/feed/community.json altında anonim işaretler ve JA4H botnet özetini yayınlar (asla IP, site veya yol içermez).')}</div></div>"
+        f"{toggle(ctx, 'community_share', bool(eff.get('community_share')), {}, t('on', 'açık'), t('off', 'kapalı'))}</div>"
+        f"<div class='body rowact' style='justify-content:space-between;border-top:1px solid var(--line)'>"
+        f"<div><b>{t('Prometheus /metrics & Grafana', 'Prometheus /metrics ve Grafana')}</b>"
+        f"<div class='muted' style='font-size:12px'>{t('Scrape /metrics directly (optional AGENTMIRAGE_METRICS_TOKEN); import contrib/grafana/agentmirage-dashboard.json.', '/metrics ucunu Prometheus ile doğrudan çekin (isteğe bağlı AGENTMIRAGE_METRICS_TOKEN); contrib/grafana/agentmirage-dashboard.json panosunu içe aktarın.')}</div></div>"
+        f"<a class='btn small' href='/metrics'>{t('View /metrics', '/metrics Gör')}</a></div>"
+    )
+
     body = f"""<div class="grid">{_panel(t("Mode", "Mod"), mode, "c6", "")}{_panel("Telegram", tg, "c6", "")}</div>
+<div class="grid">{_panel(t("Deception 2.0, MirageNet & Observability", "Aldatma 2.0, MirageNet ve Gözlemlenebilirlik"), adv, "c12", "")}</div>
 <div class="grid">{_panel(t("Syslog / SIEM export", "Syslog / SIEM dışa aktarımı"), sl_form, "c12", t("UDP/TCP · CEF / RFC 5424 / JSON", "UDP/TCP · CEF / RFC 5424 / JSON"))}</div>
 <div class="grid">{_panel(t("Active response webhook", "Anlık engelleme webhook'u"), wh_form, "c12", t("HTTP POST · HMAC-SHA256", "HTTP POST · HMAC-SHA256"))}</div>
 <div class="grid">{_panel(t("Allow list", "İzin listesi"), allow, "c6", "")}{_panel(t("Blocked by hand", "Elle engellenenler"), blocked, "c6", "")}</div>

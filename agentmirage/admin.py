@@ -26,7 +26,7 @@ from urllib.parse import urlencode
 
 from aiohttp import web
 
-from . import blocklist, bots, catalog, env, feeds, game_page, kb_page, notify, pages, settings, store, syslog_out, webhook
+from . import blocklist, bots, campaigns, catalog, community, env, feeds, game_page, kb_page, metrics, notify, pages, settings, store, syslog_out, webhook
 from .engine import Rules
 from .i18n import t
 from .store import connect, soc, summary
@@ -260,7 +260,12 @@ def make_app(db_path: str, mode: str, config_path: str | None = None, background
     async def clients(request: web.Request) -> web.Response:
         _, _, eff = state()
         ctx = ctx_for(request, eff)
-        return html(pages.clients_page(ctx, db_read(lambda db: summary(db, ctx.hours))))
+
+        def read(db):
+            return (summary(db, ctx.hours), campaigns.subnet_campaigns(db, ctx.hours, now=ctx.now),
+                    campaigns.fingerprint_clusters(db, ctx.hours, now=ctx.now))
+        s, subs, fps = db_read(read)
+        return html(pages.clients_page(ctx, s, subs, fps))
 
     async def client(request: web.Request) -> web.Response:
         _, st, eff = state()
@@ -401,6 +406,32 @@ def make_app(db_path: str, mode: str, config_path: str | None = None, background
         return web.json_response(db_read(lambda db: summary(db, hours_of(request))), headers={"Cache-Control": "no-store"})
 
     feed_token = env("FEED_TOKEN")
+    metrics_token = env("METRICS_TOKEN")
+
+    async def prom_metrics(request: web.Request) -> web.Response:
+        """Prometheus /metrics exposition endpoint."""
+        if metrics_token:
+            given = request.headers.get("Authorization", "").removeprefix("Bearer ").strip() or request.query.get("token", "")
+            if not hmac.compare_digest(given.encode(), metrics_token.encode()):
+                return web.Response(status=401, text="token required\n", headers={"WWW-Authenticate": "Bearer"})
+        _, st, eff = state()
+        now = time.time()
+        manual = sum(1 for u in st.blocks.values() if u > now)
+        text = db_read(lambda db: metrics.render(db, mode=eff["mode"], manual_blocks=manual, now=now))
+        return web.Response(text=text, content_type="text/plain",
+                            headers={"Cache-Control": "no-store"})
+
+    async def community_feed(request: web.Request) -> web.Response:
+        """Opt-in MirageNet anonymized community threat intelligence bundle (no IPs, no sites, no paths)."""
+        _, st, _ = state()
+        if not st.community_share:
+            raise web.HTTPNotFound(text="Community intelligence sharing is disabled (enable in Settings & SIEM).\n")
+        if feed_token:
+            given = request.headers.get("Authorization", "").removeprefix("Bearer ").strip() or request.query.get("token", "")
+            if not hmac.compare_digest(given.encode(), feed_token.encode()):
+                return web.Response(status=401, text="token required\n", headers={"WWW-Authenticate": "Bearer"})
+        doc = db_read(lambda db: community.export_bundle(db, st))
+        return web.json_response(doc, headers={"Cache-Control": "no-store"})
 
     async def feed(request: web.Request) -> web.Response:
         """The blocked addresses (blocklist.py) for a load balancer, WAF or firewall to pull.
@@ -454,8 +485,10 @@ def make_app(db_path: str, mode: str, config_path: str | None = None, background
     app.router.add_post("/action", action)
     app.router.add_get("/events/export.{fmt}", events_export)
     app.router.add_get("/api/summary", api)
+    app.router.add_get("/feed/community.json", community_feed)
     app.router.add_get("/feed/blocked.{fmt}", feed)
     app.router.add_get("/feed/blocked-v{fam:4|6}.{fmt}", feed)
+    app.router.add_get("/metrics", prom_metrics)
     app.router.add_get("/healthz", healthz)
     return app
 
@@ -488,7 +521,8 @@ async def _guard(request: web.Request, handler):
     if request.path != "/healthz" and not host_ok(request.host or "", request.app[HOSTS]):
         return web.Response(status=421, text="Unknown host for this console.\n")
     admin_token = request.app[ADMIN_TOKEN]
-    if admin_token and request.path != "/healthz" and not request.path.startswith("/feed/"):
+    if (admin_token and request.path != "/healthz" and not request.path.startswith("/feed/")
+            and request.path != "/metrics"):
         if not _auth_ok(request, admin_token):
             return web.Response(status=401, text="Authentication required.\n",
                                 headers={"WWW-Authenticate": 'Basic realm="AgentMirage"', "Cache-Control": "no-store"})
@@ -600,6 +634,20 @@ def apply_action(do: str, form, st: settings.Settings, eff: dict[str, Any], conf
         st.note("game", value, who, now)
         return t(f"Game trap: {value}. The proxy applies it within 15 s.",
                  f"Oyun tuzağı {'açıldı' if st.game else 'kapatıldı'}. Proxy 15 sn içinde uygular.")
+    if do == "tarpit":
+        if value not in ("on", "off"):
+            raise ValueError(t("Unknown value.", "Bilinmeyen değer."))
+        st.tarpit = value == "on"
+        st.note("tarpit", value, who, now)
+        return t(f"Infinite API tarpit: {value}. Applies within 15 s.",
+                 f"Sonsuz API tuzağı {'açıldı' if st.tarpit else 'kapatıldı'}. 15 sn içinde uygulanır.")
+    if do == "community_share":
+        if value not in ("on", "off"):
+            raise ValueError(t("Unknown value.", "Bilinmeyen değer."))
+        st.community_share = value == "on"
+        st.note("community_share", value, who, now)
+        return t(f"MirageNet community feed (/feed/community.json): {value}.",
+                 f"MirageNet topluluk akışı (/feed/community.json): {'açıldı' if st.community_share else 'kapatıldı'}.")
     if do == "syslog":
         host = str(form.get("host", "")).strip()[:255]
         if not host or value == "off":

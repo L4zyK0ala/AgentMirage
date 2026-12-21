@@ -1,0 +1,76 @@
+{
+  "title": "AgentMirage AI WAF & Deception",
+  "uid": "agentmirage-waf",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "tags": ["agentmirage", "waf", "security", "ai"],
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "WAF Mode (1=Block, 0=Observe)",
+      "gridPos": {"x": 0, "y": 0, "w": 4, "h": 4},
+      "targets": [{"expr": "agentmirage_mode_block"}]
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Blocked Clients (24h)",
+      "gridPos": {"x": 4, "y": 0, "w": 5, "h": 4},
+      "targets": [{"expr": "agentmirage_clients_24h{level=\"block\"}"}]
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Total Refused (403)",
+      "gridPos": {"x": 9, "y": 0, "w": 5, "h": 4},
+      "targets": [{"expr": "sum(agentmirage_refused_total)"}]
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Attacker Time Wasted (s)",
+      "gridPos": {"x": 14, "y": 0, "w": 5, "h": 4},
+      "targets": [{"expr": "agentmirage_game_trap_seconds_total"}]
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "Est. AI Tokens Wasted (Game + Tarpit)",
+      "gridPos": {"x": 19, "y": 0, "w": 5, "h": 4},
+      "targets": [{"expr": "agentmirage_game_trap_tokens_est_total + agentmirage_tarpit_tokens_est_total"}]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Refused Requests Rate by Category",
+      "gridPos": {"x": 0, "y": 4, "w": 12, "h": 8},
+      "targets": [{"expr": "sum by (category) (rate(agentmirage_refused_total[5m]))", "legendFormat": "{{category}}"}]
+    },
+    {
+      "id": 7,
+      "type": "bargauge",
+      "title": "Top Triggered Rules (24h)",
+      "gridPos": {"x": 12, "y": 4, "w": 12, "h": 8},
+      "targets": [{"expr": "topk(10, agentmirage_rule_hits_24h)", "legendFormat": "{{rule}}"}]
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Scored Events by Severity",
+      "gridPos": {"x": 0, "y": 12, "w": 12, "h": 8},
+      "targets": [{"expr": "sum by (level) (rate(agentmirage_events_total[5m]))", "legendFormat": "{{level}}"}]
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "API Tarpit & Game Trap Activity",
+      "gridPos": {"x": 12, "y": 12, "w": 12, "h": 8},
+      "targets": [
+        {"expr": "rate(agentmirage_tarpit_requests_total[5m])", "legendFormat": "API Tarpit req/s"},
+        {"expr": "rate(agentmirage_game_trap_moves_total[5m])", "legendFormat": "Game Trap moves/s"}
+      ]
+    }
+  ]
+}

@@ -29,7 +29,7 @@ from typing import Any, Callable
 
 import yaml
 
-from . import catalog, settings
+from . import catalog, community, env, settings
 from .i18n import t
 
 log = logging.getLogger("agentmirage.feeds")
@@ -161,6 +161,8 @@ def parse_list(body: bytes, fmt: str) -> list[dict[str, str]]:
     if fmt == "lines":
         return [{"value": ln.strip(), "confidence": "medium", "framework": "", "source": ""}
                 for ln in text.splitlines() if ln.strip() and not ln.lstrip().startswith("#")]
+    if fmt == "community":
+        return community.parse_community_bundle(body)
     raise ValueError(f"unknown list format {fmt!r}")
 
 
@@ -271,7 +273,11 @@ def run(path: Path, sigs: list[dict[str, Any]], *, cfg: dict[str, Any] | None = 
         if _add(work, sigs, *a, now):
             found["new"] += 1
 
-    for src in cfg.get("ua_lists") or []:
+    ua_lists = list(cfg.get("ua_lists") or [])
+    comm_url = env("COMMUNITY_FEED")
+    if comm_url:
+        ua_lists.append({"name": "MirageNet", "url": comm_url, "format": "community", "home": comm_url})
+    for src in ua_lists:
         try:
             for row in parse_list(fetch(src["url"]), src.get("format", "lines")):
                 add(row["value"], row["framework"] or src["name"],

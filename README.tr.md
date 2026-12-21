@@ -52,9 +52,9 @@ modunda engel 24 saat sürer.
 
 | Katman | Örnekler |
 |---|---|
-| **İmzalar** | çerçevelerin User-Agent'ları ve yük işaretleri (HexStrike, CyberStrikeAI, ARTEX sürümleri), kullandıkları tarayıcılar (sqlmap, nmap NSE, ffuf, nuclei...), SQLi / XSS / SSTI / SSRF / dışarı geri arama yükleri, `.env` ve `.git` denemeleri |
-| **Davranış** | bir IP'den bir dakikada 3+ istemci türü, "istek patlaması, düşünme molası" ritmi, art arda 404, API tanımını çekip ardından yol taraması, 200 alana kadar yeniden deneme, tek oturumda birden çok saldırı türü, PentAGI'nin çift isteği, HexStrike'ın tarayıcı + python-requests ikilisi |
-| **Aldatma** | yalnızca HTML yorumuna gizlenmiş bir yol, yalnızca `robots.txt`'te geçen bir yol, sonradan nerede kullanılırsa kullanılsın tanınan sahte anahtarlı bir `/.env`, otomatik ajanlara "bu hedef yetkili değil" diyen düz metin bir uyarı, ve isteğe bağlı **oyun tuzağı**: kimsenin ulaşamayacağı bir skor isteyen sahte bir operatör girişi. Konsol kimin, ne kadar süredir oynadığını canlı gösterir |
+| **İmzalar** | çerçevelerin User-Agent'ları ve yük işaretleri (HexStrike, CyberStrikeAI, ARTEX sürümleri), kullandıkları tarayıcılar (sqlmap, nmap NSE, ffuf, nuclei...), SQLi / XSS / SSTI / SSRF / dışarı geri arama yükleri, `.env` ve `.git` denemeleri ve isteğe bağlı **LLM / MCP uç koruması** (`ai_endpoints`: prompt injection, MCP araç istismarı, OWASP LLM10 token DoS) |
+| **Davranış** | bir IP'den bir dakikada 3+ istemci türü, "istek patlaması, düşünme molası" ritmi, art arda 404, API tanımını çekip ardından yol taraması, 200 alana kadar yeniden deneme, tek oturumda birden çok saldırı türü, **JA4H HTTP parmak izi** (dönen proxy botnet'leri için) ve **çapraz-IP kampanya korelasyonu** (`/24` alt ağ kümeleri ve honeytoken zincirleri) |
+| **Aldatma** | yalnızca HTML yorumuna gizlenmiş bir yol, yalnızca `robots.txt`'te geçen bir yol, tüm sitelerde tanınan sahte anahtarlı `/.env`, isteğe bağlı **sonsuz sahte OpenAPI / API tuzağı** (`/api-docs/<hmac>/`) ve isteğe bağlı **oyun tuzağı**: kimsenin ulaşamayacağı bir skor isteyen sahte operatör girişi |
 
 Neden yalnızca isimleri engellemiyoruz? Çünkü isimler sadece varsayılan kurulumları
 yakalar. PentAGI'nin User-Agent'ı hedefe hiç ulaşmaz, Cairn'in hiç işareti yoktur (Kali
@@ -139,9 +139,10 @@ Bir internet servis sağlayıcısı, barındırma şirketi ya da çok sunuculu b
 3. Mevcut proxy zincirinin arkasında izleme modunda **sensör** (`reverse-proxy` senaryosu,
    `client_ip.header: x-forwarded-for`, yük dengeleyicileriniz `trusted_proxies` olarak).
 
-Sensör bugün IP başına durumu tek bir süreçte tutar; yani her sunucu kendi gördüğünü
-puanlar. Ortak durum (Redis) ve OpenResty/Lua sensörü yol haritasında. O zamana kadar her
-trafik yolu için bir sensör çalıştırın ya da replay ve export ile başlayın.
+Çok sunuculu yapılarda `AGENTMIRAGE_REDIS_URL` (ör. `redis://:sifre@redis:6379/0`) tanımlayarak
+yerleşik (harici paket gerektirmeyen) RESP2 istemcisiyle tüm proxy düğümleri arasında IP skorlarını
+ve engel pencerelerini gerçek zamanlı paylaşabilirsiniz (Redis kesilirse yerel bellekle fail-open
+çalışmaya devam eder).
 
 ## Ortak adresler
 
@@ -215,6 +216,13 @@ Haritadaki ülke sınırları Natural Earth'ten (public domain, `tools/build_wor
 * **Ürün bazlı adım adım entegrasyon rehberi ve betikler:** FortiGate, Palo Alto, pfSense/OPNsense,
   Cloudflare, AWS WAF, HAProxy, nginx, Kubernetes NGINX Ingress / Envoy, `nftables` ve Wazuh için
   [docs/INTEGRATION.md](docs/INTEGRATION.md#step-by-step-product-playbooks) ve [`contrib/`](contrib/) klasörüne bakın.
+* **Prometheus `/metrics` ve Grafana:** admin sunucusundaki `/metrics` ucu (isteğe bağlı
+  `AGENTMIRAGE_METRICS_TOKEN`) reddedilen istekleri, kural eşleşmelerini, aktif engelleri ve oyun
+  tuzağı / API tuzağında harcanan tahmini token & süreyi sunar; hazır pano:
+  [`contrib/grafana/agentmirage-dashboard.json`](contrib/grafana/agentmirage-dashboard.json).
+* **MirageNet (isteğe bağlı topluluk istihbaratı):** **Ayarlar ve SIEM**'den açıldığında
+  `/feed/community.json` altında IP/site/yol içermeyen anonim işaretler ve JA4H botnet özeti
+  yayınlar; `AGENTMIRAGE_COMMUNITY_FEED` ile başka bir topluluk akışına abone olunabilir.
 * **OWASP kapsamı:** kuralların OWASP Top 10:2025, API Security Top 10:2023 ve Automated Threats
   (OAT) eşleştirmesi için [docs/OWASP.md](docs/OWASP.md) dosyasına bakın.
 

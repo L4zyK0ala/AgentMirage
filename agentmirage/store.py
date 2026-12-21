@@ -85,6 +85,15 @@ CREATE TABLE IF NOT EXISTS traffic_daily (
 );
 """
 TRAFFIC_COLS = ("requests", "refused", "limited", "c1", "c10", "c100", "c1000", "c10000")
+TARPIT_SQL = """
+CREATE TABLE IF NOT EXISTS tarpit_daily (
+  day      TEXT NOT NULL,
+  site     TEXT NOT NULL,
+  requests INTEGER NOT NULL,
+  bytes    INTEGER NOT NULL,
+  PRIMARY KEY (day, site)
+);
+"""
 DAY_OFFSET = 3 * 3600        # days are counted in UTC+3, like the console's clock
 
 
@@ -103,7 +112,11 @@ def connect(path: str | Path, readonly: bool = False) -> sqlite3.Connection:
         db = sqlite3.connect(path, timeout=5)
         db.execute("PRAGMA journal_mode=WAL")
         db.execute("PRAGMA synchronous=NORMAL")
-        db.executescript(_schema_sql() + IPSTATE_SQL + GAMES_SQL + REFUSED_SQL + TRAFFIC_SQL)
+        db.executescript(_schema_sql() + IPSTATE_SQL + GAMES_SQL + REFUSED_SQL + TRAFFIC_SQL + TARPIT_SQL)
+        cols = {r[1] for r in db.execute("PRAGMA table_info(events)").fetchall()}
+        if "ja4h" not in cols:
+            db.execute("ALTER TABLE events ADD COLUMN ja4h TEXT")
+            db.execute("CREATE INDEX IF NOT EXISTS events_ja4h ON events (ja4h)")
     db.row_factory = sqlite3.Row
     return db
 
@@ -156,11 +169,11 @@ class Store:
         fw = json.dumps(res["frameworks"])
         self.db.execute(
             """INSERT INTO events (ts, site, ip, method, path, status, ua, family, country, asn, hits, scored,
-                                   points, level, category, frameworks, ray)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                                   points, level, category, frameworks, ray, ja4h)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (ts, ev["site"], ev["ip"], ev["method"][:10], ev["path"][:512], ev["status"], ev["ua"][:512],
              ev["family"], ev.get("country"), None, json.dumps(res["hits"]), json.dumps(res["scored"]),
-             res["points"], res["level"], res["category"], fw, ev.get("ray")),
+             res["points"], res["level"], res["category"], fw, ev.get("ray"), ev.get("ja4h")),
         )
         rank_new = LEVEL_RANK_SQL.format(c="excluded.max_level")
         rank_old = LEVEL_RANK_SQL.format(c="clients.max_level")
@@ -230,6 +243,14 @@ class Store:
         self.db.executemany("INSERT INTO game_paths (site, path) VALUES (?, ?)", list(paths.items()))
         self.db.commit()
 
+    def add_tarpit(self, day: str, site: str, n_bytes: int) -> None:
+        self.db.execute(
+            """INSERT INTO tarpit_daily (day, site, requests, bytes) VALUES (?, ?, 1, ?)
+               ON CONFLICT (day, site) DO UPDATE SET requests = requests + 1, bytes = bytes + excluded.bytes""",
+            (day, site, int(n_bytes)),
+        )
+        self.db.commit()
+
     def prune(self, retention_days: int, state_days: float = 2) -> None:
         now = time.time()
         cut = int(now - retention_days * 86400)
@@ -238,6 +259,7 @@ class Store:
         self.db.execute("DELETE FROM games WHERE last < ?", (cut,))
         self.db.execute("DELETE FROM refused_daily WHERE day < ?", (day_of(cut),))
         self.db.execute("DELETE FROM traffic_daily WHERE day < ?", (day_of(cut),))
+        self.db.execute("DELETE FROM tarpit_daily WHERE day < ?", (day_of(cut),))
         self.db.execute("DELETE FROM ipstate WHERE last_t < ?", (now - state_days * 86400,))
         self.db.commit()
 
