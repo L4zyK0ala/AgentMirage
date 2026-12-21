@@ -220,9 +220,12 @@ Haritadaki ülke sınırları Natural Earth'ten (public domain, `tools/build_wor
   `AGENTMIRAGE_METRICS_TOKEN`) reddedilen istekleri, kural eşleşmelerini, aktif engelleri ve oyun
   tuzağı / API tuzağında harcanan tahmini token & süreyi sunar; hazır pano:
   [`contrib/grafana/agentmirage-dashboard.json`](contrib/grafana/agentmirage-dashboard.json).
-* **MirageNet (isteğe bağlı topluluk istihbaratı):** **Ayarlar ve SIEM**'den açıldığında
-  `/feed/community.json` altında IP/site/yol içermeyen anonim işaretler ve JA4H botnet özeti
-  yayınlar; `AGENTMIRAGE_COMMUNITY_FEED` ile başka bir topluluk akışına abone olunabilir.
+* **MirageNet (GitHub tabanlı topluluk istihbaratı):** her AgentMirage kurulumu `feeds.yaml`
+  üzerinden [`community/feed.json`](community/feed.json) dosyasını otomatik takip eder ve onaylı
+  topluluk işaretlerini **Öneriler** sayfasında görür. Kendi anonim bulgularınızı (asla IP, site
+  veya yol olmadan) paylaşmak için **Ayarlar ve SIEM** altındaki **GitHub'a Gönder ↗** düğmesine
+  tıklamanız yeterli; bakım ekibi `approved-intel` etiketini eklediğinde GitHub Actions bunu
+  otomatik olarak `community/feed.json` dosyasına birleştirir.
 * **OWASP kapsamı:** kuralların OWASP Top 10:2025, API Security Top 10:2023 ve Automated Threats
   (OAT) eşleştirmesi için [docs/OWASP.md](docs/OWASP.md) dosyasına bakın.
 

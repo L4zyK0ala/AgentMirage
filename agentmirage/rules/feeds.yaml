@@ -16,6 +16,10 @@ ua_lists:
     home: https://github.com/ThreatDefence/agentic-attack-detections
     url: https://raw.githubusercontent.com/ThreatDefence/agentic-attack-detections/HEAD/deploy/splunk/TA-agentic-attack-detections/lookups/aad_ioc_user_agent.csv
     format: aad_csv
+  - name: miragenet
+    home: https://github.com/L4zyK0ala/AgentMirage/blob/main/community/feed.json
+    url: https://raw.githubusercontent.com/L4zyK0ala/AgentMirage/main/community/feed.json
+    format: community
 
 repos:
   - {repo: 0x4m4/hexstrike-ai, framework: hexstrike}

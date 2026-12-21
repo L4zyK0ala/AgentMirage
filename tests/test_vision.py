@@ -110,7 +110,7 @@ class CommunityAndRedisTests(unittest.TestCase):
                     st.record(
                         {"site": "secret-site.internal", "ip": f"198.51.100.{i + 1}", "t": now, "method": "GET",
                          "path": "/private/secret", "status": 403, "ua": "ZorbAI/1.0", "family": "other",
-                         "ja4h": "ge11nn030000_botnet_000"},
+                         "ja4h": "ge11nn030000_0123456789ab_000000000000"},
                         {"points": 100.0, "level": "block", "category": "ai_framework", "frameworks": ["zorb"],
                          "hits": ["feed.zorb.0123abcd"], "scored": ["feed.zorb.0123abcd"]},
                     )
@@ -128,6 +128,20 @@ class CommunityAndRedisTests(unittest.TestCase):
                 rows = feeds.parse_list(raw.encode("utf-8"), "community")
                 self.assertEqual(len(rows), 1)
                 self.assertEqual(rows[0]["value"], "ZorbAI/")
+
+                # GitHub Issue URL + Markdown extraction + merge_bundles deduplication
+                url = community.github_issue_url(bundle)
+                self.assertIn("https://github.com/L4zyK0ala/AgentMirage/issues/new?", url)
+                md = f"Hello\n```json\n{raw}\n```\n"
+                extracted = community.extract_from_markdown(md)
+                base = json.loads((Path(__file__).resolve().parent.parent / "community" / "feed.json").read_text())
+                m1 = community.merge_bundles(base, extracted)
+                self.assertEqual(m1["contributors"], 1)
+                self.assertEqual(m1["markers"][0]["reports"], 1)
+                m2 = community.merge_bundles(m1, extracted)
+                self.assertEqual(m2["contributors"], 2)
+                self.assertEqual(m2["markers"][0]["reports"], 2)
+                self.assertEqual(m2["ja4h_botnets"][0]["reporters"], 2)
             finally:
                 st.close()
 

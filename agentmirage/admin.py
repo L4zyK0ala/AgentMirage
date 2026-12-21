@@ -342,8 +342,11 @@ def make_app(db_path: str, mode: str, config_path: str | None = None, background
     async def settings_view(request: web.Request) -> web.Response:
         _, st, eff = state()
         ctx = ctx_for(request, eff)
+        bundle = db_read(lambda db: community.export_bundle(db, st))
+        submit_url = community.github_issue_url(bundle)
         return html(pages.settings_page(ctx, eff, st.blocks, st.history, notify.configured(),
-                                        notify.load(data_dir / notify.FILE_NAME)["daily_at"]))
+                                        notify.load(data_dir / notify.FILE_NAME)["daily_at"],
+                                        community_submit_url=submit_url))
 
     async def action(request: web.Request) -> web.Response:
         form = await request.post()

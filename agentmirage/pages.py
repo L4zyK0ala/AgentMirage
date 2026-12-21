@@ -739,7 +739,8 @@ def bots_page(ctx: Ctx, sites: dict[str, dict[str, Any]], crawlers: list[dict[st
 
 
 def settings_page(ctx: Ctx, eff: dict[str, Any], blocks: dict[str, float], history: list[dict[str, Any]],
-                  telegram: bool = False, telegram_last: float | None = None) -> str:
+                  telegram: bool = False, telegram_last: float | None = None,
+                  community_submit_url: str = "") -> str:
     mode_txt = (t("Block: clients at 100 points and declared bots (where the policy is on) get 403.",
                   "Engelleme: 100 puana ulaşan istemciler ve (politikanın açık olduğu yerde) botlar 403 alır.")
                 if eff["mode"] == "block" else
@@ -863,8 +864,11 @@ def settings_page(ctx: Ctx, eff: dict[str, Any], blocks: dict[str, float], histo
         f"{toggle(ctx, 'tarpit', bool(eff.get('tarpit')), {}, t('on', 'açık'), t('off', 'kapalı'))}</div>"
         f"<div class='body rowact' style='justify-content:space-between;border-top:1px solid var(--line)'>"
         f"<div><b>{t('MirageNet community feed (opt-in)', 'MirageNet topluluk akışı (isteğe bağlı)')}</b>"
-        f"<div class='muted' style='font-size:12px'>{t('Publish anonymized markers & JA4H botnets at /feed/community.json (never IPs, sites, or paths).', '/feed/community.json altında anonim işaretler ve JA4H botnet özetini yayınlar (asla IP, site veya yol içermez).')}</div></div>"
-        f"{toggle(ctx, 'community_share', bool(eff.get('community_share')), {}, t('on', 'açık'), t('off', 'kapalı'))}</div>"
+        f"<div class='muted' style='font-size:12px'>{t('Publish anonymized markers & JA4H botnets at /feed/community.json (never IPs, sites, or paths) or share directly to the central GitHub feed.', '/feed/community.json altında anonim işaretler ve JA4H botnet özetini yayınlar (asla IP, site veya yol içermez) ya da doğrudan merkezi GitHub akışına katkı gönderir.')}</div></div>"
+        f"<div class='rowact'>{toggle(ctx, 'community_share', bool(eff.get('community_share')), {}, t('on', 'açık'), t('off', 'kapalı'))}"
+        + (f"<a class='btn small' href='/feed/community.json'>{t('Preview JSON', 'JSON Önizle')}</a>" if eff.get("community_share") else "")
+        + (f"<a class='btn small primary' href='{_e(community_submit_url)}' target='_blank' rel='noreferrer noopener'>{t('Share to GitHub ↗', 'GitHub’a Gönder ↗')}</a>" if community_submit_url else "")
+        + "</div></div>"
         f"<div class='body rowact' style='justify-content:space-between;border-top:1px solid var(--line)'>"
         f"<div><b>{t('Prometheus /metrics & Grafana', 'Prometheus /metrics ve Grafana')}</b>"
         f"<div class='muted' style='font-size:12px'>{t('Scrape /metrics directly (optional AGENTMIRAGE_METRICS_TOKEN); import contrib/grafana/agentmirage-dashboard.json.', '/metrics ucunu Prometheus ile doğrudan çekin (isteğe bağlı AGENTMIRAGE_METRICS_TOKEN); contrib/grafana/agentmirage-dashboard.json panosunu içe aktarın.')}</div></div>"

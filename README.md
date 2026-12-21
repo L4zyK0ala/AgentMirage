@@ -215,9 +215,11 @@ The map uses country outlines from Natural Earth (public domain; `tools/build_wo
   with `AGENTMIRAGE_METRICS_TOKEN`) for refusal rates, rule hits, active blocks, and estimated AI
   tokens/seconds wasted in the game trap and API tarpit; import
   [`contrib/grafana/agentmirage-dashboard.json`](contrib/grafana/agentmirage-dashboard.json).
-* **MirageNet (opt-in community intel):** enable in **Settings & SIEM** to publish an anonymized
-  `/feed/community.json` bundle (approved markers & JA4H botnets only — never IPs, sites or paths),
-  or set `AGENTMIRAGE_COMMUNITY_FEED` to pull community proposals.
+* **MirageNet (GitHub-hosted community intel):** every AgentMirage instance automatically follows
+  [`community/feed.json`](community/feed.json) via `feeds.yaml` so vetted community markers appear
+  on the **Proposals** page. To contribute your anonymized findings (never IPs, sites or paths),
+  click **Share to GitHub ↗** under **Settings & SIEM** — maintainers add `approved-intel` and
+  GitHub Actions merges it automatically.
 * **OWASP coverage:** see [docs/OWASP.md](docs/OWASP.md) for the rule mapping to OWASP Top 10:2025,
   API Security Top 10:2023 and Automated Threats (OAT).
 

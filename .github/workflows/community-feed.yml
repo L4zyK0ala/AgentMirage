@@ -1,0 +1,37 @@
+name: MirageNet Community Feed
+on:
+  issues:
+    types: [labeled]
+
+permissions:
+  contents: write
+  issues: write
+
+jobs:
+  merge-intel:
+    if: github.event.label.name == 'approved-intel' && contains(github.event.issue.labels.*.name, 'community-intel')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: Validate and merge anonymized submission
+        env:
+          ISSUE_BODY: ${{ github.event.issue.body }}
+        run: |
+          python -c 'import os, pathlib; pathlib.Path("/tmp/sub.md").write_text(os.environ["ISSUE_BODY"], encoding="utf-8")'
+          python -m agentmirage.community merge community/feed.json /tmp/sub.md
+      - name: Commit updated community/feed.json
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add community/feed.json
+          git diff --cached --quiet || git commit -m "MirageNet: merge approved community intel from #${{ github.event.issue.number }}"
+          git push
+      - name: Thank contributor and close issue
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh issue comment "${{ github.event.issue.number }}" --body "Merged into \`community/feed.json\`. Every AgentMirage instance following MirageNet will pick up the new indicators on its next daily scan. Thank you!"
+          gh issue close "${{ github.event.issue.number }}"
