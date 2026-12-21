@@ -1,0 +1,13 @@
+// Local test only: the gateway pointed at a throwaway origin on 127.0.0.1:8199.
+// npm run dev  (runs this together with wrangler.core.jsonc)
+{
+  "name": "agentmirage-gateway-dev",
+  "main": "src/gateway.js",
+  "compatibility_date": "2026-11-01",
+  "services": [{ "binding": "AGENTMIRAGE", "service": "agentmirage-core", "entrypoint": "AgentMirageCore" }],
+  "vars": {
+    "AGENTMIRAGE_SITE": "dev.local",
+    "AGENTMIRAGE_MODE": "observe",
+    "AGENTMIRAGE_ORIGIN": "http://127.0.0.1:8199"
+  }
+}

@@ -1,0 +1,127 @@
+# AgentMirage design
+
+## One catalog, several sensors
+
+```
+agentmirage/rules/catalog.yaml ──compile──► edge/src/generated/rules.json
+        │                                        │
+        ▼                                        ▼
+ Python engine (agentmirage/engine.py)        JS engine (edge/src/engine.js)
+   ├─ agentmirage serve    local reverse proxy     ├─ site Worker / gateway
+   ├─ agentmirage replay   offline log scoring     └─ agentmirage-core Worker (Durable Object per IP, D1)
+   └─ agentmirage export   ModSecurity / nginx map / regex list
+```
+
+Both engines run `agentmirage/rules/test_vectors.yaml`; a change in one without the other fails
+the tests. Regexes are restricted to the subset Python and JavaScript read the same way, and
+the validator rejects nested quantifiers (attacker-controlled input, ReDoS).
+
+## Scoring
+
+* A request's signature hits, the sensor's trap hits and the behaviour rules evaluated on the
+  client's sliding window each add their points, at most once per rule per 10 minutes.
+* Points halve every 6 hours. Levels: watch ≥ 25, suspect ≥ 60, block ≥ 100.
+* Reaching block opens a 24 h block window, so a client at exactly 100 points stays blocked
+  while its points decay.
+* A declared bot (`bot.declared`) is the exception to both: its 100 points count for that request only, and its 24 h
+  window is kept per site. Attackers stay locked out everywhere; someone who opened the site with curl does not lose
+  the API next to it.
+* On a site with `bots: hostile` or `bots: block`, one request that matches a rule in `hostile_rules` is refused whatever the score.
+* `traffic_daily` counts every request per day, site and kind of client, and how many clients reached 1, 10, 100, 1,000
+  and 10,000 requests that day. The counts per address stay in memory for the current day.
+* A client's category is the most specific one any of its hits carries:
+  `ai_framework > ai_agent > attacker > scanner > recon`.
+* **Shared addresses** (`shared_addresses` in the catalog) are the exception. Every Cloudflare Worker that calls another
+  customer's zone arrives as `2a06:98c0:3600::103`, so one bad Worker would lock out all the others. There, points do not
+  add up, no block window opens and the behaviour rules are off (they would mix unrelated clients). Instead block mode
+  refuses a single request whose own hits reach 20 points, or that asks for an admin panel. The traps still answer. The
+  price: a slow guesser behind such an address is refused only for the requests that match a rule.
+
+## Local sensor (`agentmirage serve`)
+
+```
+tunnel / CDN / load balancer ──► agentmirage proxy ──┬─► upstream app (http://...)
+                                                └─► static folder
+                                       │
+                                       └─► SQLite (scored events, clients, per-IP state)
+                                               ▲
+                              agentmirage admin ────┘ read-only: SOC console, daily digest
+```
+
+* **Client IP**: `client_ip.header` is `cf-connecting-ip`, `x-forwarded-for`, `x-real-ip` or
+  `none`; it is believed only when the connection comes from `client_ip.trusted_proxies`.
+  X-Forwarded-For is walked right to left and trusted hops are skipped, so a client cannot
+  plant an address. The upstream receives the result in all three headers.
+* **Observe mode** changes no real response except the trap comment before `</body>` and one
+  extra robots.txt group. **Block mode** answers 403 with the agent notice.
+* **Static sites** are served like Cloudflare Workers static assets (`_headers`, trailing-slash
+  handling, `404.html`); `_headers` is re-read when it changes.
+* **Separation** (compose files from the wizard): the proxy has no published admin port; the
+  admin container opens the database read-only, is the only part with a way out (Telegram) and
+  binds to the address you choose. Both run read-only, without capabilities.
+* **Honeytokens** of every site are checked on every site: loot from one decoy used against
+  another service still counts.
+
+## Cloudflare sensor (`edge/`)
+
+* Site Worker (`gateway.js` on a route, `assets-site.js` for static assets) does signature
+  matching and traps locally, reports to `agentmirage-core` in `waitUntil` (no added latency in
+  observe mode). Block mode asks core for the verdict, caches it 60 s per isolate and fails
+  open after 150 ms.
+* Each request costs a Worker invocation and a Durable Object call; mind the free-plan limits.
+
+## Traps
+
+Trap paths and the honeytoken are `HMAC-SHA256(AGENTMIRAGE_TRAP_SEED, "<site>:<label>")`, identical
+in both sensors, unique per site, never in the repository. The agent notice is plain text that
+says the system is not an authorised target; it is not hidden from humans and asks for nothing
+but stopping.
+
+## The game trap
+
+`agentmirage/game.py`, local sensor only, off until switched on in the console (`settings.json`, `game`).
+
+* **What it is**: a fake operator sign-in at `/ops/<hmac>/` that asks for 10,000 points in Loading Yard, a
+  block-placing puzzle on an 8x8 grid. HTML forms for browser agents, JSON for everything else; no script, no
+  credentials asked, no personal data.
+* **Who reaches it**: the two trap paths, the decoy `.env` and the 403 text name the path. The 403 text does so only for
+  tools and framework markers, never for an ordinary browser or a crawler, so a visitor refused by mistake is not sent
+  there. The page itself says that visitors do not need it.
+* **Why it cannot be won**: moves are validated and scored on the server, and the server picks each crate. Within reach
+  of the target it only deals crates whose best placement stays below it (`deal`), else it ends the shift. Simulated
+  careful players end between 9,000 and 9,990.
+* **Block mode**: the game path answers a blocked client, everything else keeps answering 403. An address blocked by
+  hand gets nothing.
+* **Scoring**: `deception.game_opened` 40 points, `deception.game_played` (5 moves) 100. Allow-listed addresses can play
+  to try it; those games are marked as tests, not scored and not counted.
+* **Limits**: 4 requests at a time, 300 games and 20,000 moves a day per address, 200 open games in total, 400 moves per
+  game, 0.3 s hold per move, games idle for 30 min are closed. Open games end when the proxy restarts.
+* **What it is not**: protection. It costs an attacker time and gives evidence; an agent with a step budget, or one
+  that obeys the notice, leaves early. The token figure in the console is an estimate from the bytes sent.
+
+## Telegram messages
+
+`agentmirage/notify.py`, admin container only. The daily message covers one calendar day (UTC+3) and is sent on quiet days
+too; `notify.json` remembers it, so a restart neither repeats nor loses it, and a failed send is retried until 21:00.
+Refusals come from `refused_daily`, which counts every 403 per day, site and address (in memory, written every 30 s):
+`events` keeps only requests that added points and would miss most of what a blocked client sends.
+
+## Known limits and roadmap
+
+* Per-IP state lives in one process. Shared state (Redis) for several nodes, an OpenResty/Lua
+  sensor reading the same `rules.json`, and log streaming (syslog/Kafka) are next.
+* Cross-IP correlation (one trap or honeytoken seen from many IPs, ASN-wide spray) is not done yet;
+  CyberStrikeAI is documented to rotate proxies and fall back to Tor after a block.
+* `burst_pause` is low confidence; it ignores static assets so normal page loads do not count.
+* Link prefetching (Next.js `RSC` / `?_rsc=` requests, `/_next/`, Speculation Rules) creates many
+  distinct paths per human visit. `framework_traffic` in the catalog marks those requests, and the
+  burst, path-spray and spec-then-spray rules leave them out of their window when they succeeded.
+  A "prefetch" that gets 4xx/5xx still counts, so the headers cannot hide a spray of guesses. Log
+  replay sees only `?_rsc=` and `/_next/`, not headers.
+* Markers approved on the Proposals page (feeds.py) are User-Agent contains-matches only, live in
+  `settings.json` and reach the local proxy, not the edge sensor; the proxy re-validates each one
+  (`settings.valid_signatures`) and drops anything else. The feed watcher's false-positive check
+  is static (generic words, ordinary User-Agents, assistant names), because plain visitors are not
+  recorded to test against.
+* Sources disagree on some strings (artex-enrich/1.0, PentAGI/1.0); they carry low or medium
+  confidence and the disagreement is noted in the catalog.

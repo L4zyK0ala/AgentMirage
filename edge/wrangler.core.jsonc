@@ -1,0 +1,31 @@
+// agentmirage-core: one per Cloudflare account. Sites reach it by service binding.
+// Before the first deploy:
+//   npx wrangler d1 create agentmirage            -> put the id below
+//   npx wrangler d1 migrations apply agentmirage --remote -c wrangler.core.jsonc
+//   npx wrangler secret put AGENTMIRAGE_API_TOKEN -c wrangler.core.jsonc
+//   npx wrangler secret put TELEGRAM_BOT_TOKEN -c wrangler.core.jsonc   (optional)
+//   npx wrangler secret put TELEGRAM_CHAT_ID -c wrangler.core.jsonc     (optional)
+{
+  "name": "agentmirage-core",
+  "main": "src/core.js",
+  "compatibility_date": "2026-11-01",
+  "workers_dev": false,
+  "durable_objects": {
+    "bindings": [{ "name": "TRACKER", "class_name": "IpTracker" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["IpTracker"] }],
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "agentmirage",
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "triggers": { "crons": ["0 6 * * *"] },  // 09:00 Türkiye: daily digest + retention
+  "vars": {
+    "AGENTMIRAGE_MODE": "observe",              // only used for the digest wording
+    "AGENTMIRAGE_RETENTION_DAYS": "30"
+  },
+  "observability": { "enabled": false }
+}

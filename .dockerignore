@@ -1,0 +1,9 @@
+.git
+.venv
+**/__pycache__
+**/node_modules
+edge/.wrangler
+edge/.dev.vars
+deploy
+docs
+tests

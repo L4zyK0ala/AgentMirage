@@ -1,0 +1,484 @@
+"""AgentMirage admin: read-only summary page/JSON on the LAN and the Telegram messages.
+
+Runs in its own container, apart from the internet-facing proxy: it is the only
+part with a way out (Telegram, crawler ranges, the feed watcher) and the only part
+bound to a LAN address. It opens the database read-only and writes files next to it:
+``crawlers.json``, the verified crawler addresses the proxy reads (bots.py),
+``settings.json`` (console changes) and ``feeds.json`` (feed proposals, feeds.py).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import ipaddress
+import json
+import logging
+import os
+import secrets
+import time
+from pathlib import Path
+from typing import Any, Callable
+from urllib.parse import urlencode
+
+from aiohttp import web
+
+from . import bots, catalog, env, feeds, game_page, notify, pages, settings, store
+from .engine import Rules
+from .i18n import t
+from .store import connect, soc, summary
+
+log = logging.getLogger("agentmirage.admin")
+DB_PATH = web.AppKey("db_path", str)
+MODE = web.AppKey("mode", str)
+NOTIFY = web.AppKey("notify", asyncio.Task)
+CRAWLERS = web.AppKey("crawlers", asyncio.Task)
+FEEDS = web.AppKey("feeds", asyncio.Task)
+FEED_RUN = web.AppKey("feed_run", dict)
+HOSTS = web.AppKey("hosts", set)
+PAGE_HEADERS = {
+    "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; "
+                               "form-action 'self'; frame-ancestors 'none'",
+    # same-origin, not no-referrer: under no-referrer browsers send "Origin: null" with every form POST
+    # (Fetch spec), and same_origin() would refuse every change made from the console.
+    "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "same-origin",
+    "X-Frame-Options": "DENY"}
+CRAWLER_EVERY = 600  # seconds: reverse DNS for new claimants; the published ranges once a day
+NOTIFY_EVERY = 60    # seconds between looks at what is due for Telegram (notify.py)
+
+
+async def _notify_loop(app: web.Application, mode_now: Callable[[], str]) -> None:
+    if not notify.configured():
+        log.info("Telegram is not configured: no daily message, no game trap messages")
+        return
+    while True:
+        await asyncio.sleep(NOTIFY_EVERY)
+        try:
+            await notify.tick(app[DB_PATH], mode_now(), time.time())
+        except Exception:
+            log.exception("notifications failed")
+
+
+async def _crawler_loop(app: web.Application) -> None:
+    db_path = app[DB_PATH]
+    path = Path(db_path).parent / bots.FILE_NAME
+    policy = bots.Policy.load()
+    loop = asyncio.get_running_loop()
+    while True:
+        try:
+            await loop.run_in_executor(None, lambda: bots.refresh(path, policy, db_path))
+        except Exception:
+            log.exception("crawler list refresh failed")
+        await asyncio.sleep(CRAWLER_EVERY)
+
+
+async def feed_run(app: web.Application, sigs: Callable[[], list[dict[str, Any]]]) -> None:
+    """One feed watcher pass in a worker thread; at most one at a time."""
+    state = app[FEED_RUN]
+    if state.get("running"):
+        return
+    state["running"] = True
+    try:
+        path = Path(app[DB_PATH]).parent / feeds.FILE_NAME
+        await asyncio.get_running_loop().run_in_executor(None, lambda: feeds.run(path, sigs()))
+    except Exception:
+        log.exception("feed run failed")
+    finally:
+        state["running"] = False
+
+
+async def _feeds_loop(app: web.Application, sigs: Callable[[], list[dict[str, Any]]]) -> None:
+    await asyncio.sleep(120)          # let a fresh start settle first
+    path = Path(app[DB_PATH]).parent / feeds.FILE_NAME
+    while True:
+        if feeds.due(path):
+            await feed_run(app, sigs)
+        await asyncio.sleep(3600)
+
+
+def read_config(config_path: str | None) -> dict[str, Any]:
+    """The proxy's YAML config, when the admin container can read it."""
+    if not config_path or not os.path.exists(config_path):
+        return {}
+    import yaml
+    with open(config_path, encoding="utf-8") as fh:
+        return yaml.safe_load(fh) or {}
+
+
+def site_names(config_path: str | None) -> list[str]:
+    """Site names from the proxy's config, when the admin container can read it."""
+    return list(read_config(config_path).get("sites") or {})
+
+
+def host_ok(host: str, extra: set[str]) -> bool:
+    """The Host header names this console: an IP literal, localhost, or a name in AGENTMIRAGE_CONSOLE_HOSTS.
+    A page on another domain that re-points its DNS at this address (DNS rebinding) sends its own name: refused."""
+    if host.startswith("["):
+        name = host[1:host.find("]")] if "]" in host else host
+    elif host.count(":") == 1:
+        name = host.split(":", 1)[0]
+    else:
+        name = host
+    name = name.lower()
+    if name in extra or name == "localhost":
+        return True
+    try:
+        ipaddress.ip_address(name)
+        return True
+    except ValueError:
+        return False
+
+
+def same_origin(request: web.Request) -> bool:
+    """A change must come from this console's own page: same Origin, and not a cross-site fetch."""
+    origin = request.headers.get("Origin")
+    if origin is None or origin not in (f"http://{request.host}", f"https://{request.host}"):
+        return False
+    return request.headers.get("Sec-Fetch-Site", "same-origin") == "same-origin"
+
+
+def make_app(db_path: str, mode: str, config_path: str | None = None, background: bool = True) -> web.Application:
+    app = web.Application(middlewares=[_guard])
+    app[DB_PATH] = db_path
+    app[MODE] = mode
+    app[FEED_RUN] = {"running": False}
+    data_dir = Path(db_path).parent
+    settings_path = data_dir / settings.FILE_NAME
+    crawlers_path = data_dir / bots.FILE_NAME
+    feeds_path = data_dir / feeds.FILE_NAME
+
+    def known_sigs() -> list[dict[str, Any]]:
+        """The catalog's signatures and the markers approved so far: a finding either covers is not proposed."""
+        return [*compiled["signatures"], *settings.valid_signatures(settings.Settings.load(settings_path).signatures)]
+    token = secrets.token_urlsafe(24)          # per process: a form from before a restart asks to reload
+    compiled = catalog.compiled(catalog.load())
+    rule_list = sorted([*compiled["signatures"], *compiled["behaviors"], bots.RULE],
+                       key=lambda r: (r["category"], r["id"]))
+    rule_ids = {r["id"] for r in rule_list}
+    engine_rules = Rules(compiled)
+    policy = bots.Policy.load()
+    app[HOSTS] = {h.strip().lower() for h in env("CONSOLE_HOSTS", "").split(",") if h.strip()}
+
+    def hours_of(request: web.Request) -> int:
+        try:
+            return min(max(int(request.query.get("hours", "24")), 1), 24 * 30)
+        except ValueError:
+            return 24
+
+    def state() -> tuple[dict[str, Any], settings.Settings, dict[str, Any]]:
+        config = read_config(config_path)
+        st = settings.Settings.load(settings_path)
+        return config, st, settings.effective(mode, config, st)
+
+    def db_read(fn):
+        db = connect(db_path, readonly=True)
+        try:
+            return fn(db)
+        finally:
+            db.close()
+
+    def ctx_for(request: web.Request, eff: dict[str, Any]) -> pages.Ctx:
+        last = db_read(lambda db: db.execute("SELECT MAX(ts) AS t FROM events").fetchone()["t"])
+        query = {k: v for k, v in request.query.items() if k != "msg"}
+        return pages.Ctx(path=request.path, query=query, token=token, mode=eff["mode"], now=time.time(),
+                         hours=hours_of(request), flash=request.query.get("msg", "")[:300], sensor_last=last)
+
+    def html(text: str) -> web.Response:
+        return web.Response(text=text, content_type="text/html", headers=PAGE_HEADERS)
+
+    async def overview(request: web.Request) -> web.Response:
+        _, st, eff = state()
+        ctx = ctx_for(request, eff)
+        h = ctx.hours
+
+        def read(db):
+            now = time.time()
+            return (summary(db, h), soc(db, h, now), store.countries(db, h, now), store.refused(db, h, now))
+        s, so, countries, ref = db_read(read)
+        manual = sum(1 for u in st.blocks.values() if u > ctx.now)
+        return html(pages.overview(ctx, s, so, countries, ref, manual))
+
+    async def events(request: web.Request) -> web.Response:
+        config, _, eff = state()
+        ctx = ctx_for(request, eff)
+        q = request.query
+        filters = {k: q.get(k, "")[:120] for k in ("result", "site", "level", "ip", "rule", "country")}
+        try:
+            page = max(1, int(q.get("page", "1")))
+        except ValueError:
+            page = 1
+        per = 100
+        rows, total = db_read(lambda db: store.events(db, ctx.hours, limit=per, offset=(page - 1) * per, **filters))
+        return html(pages.events_page(ctx, rows, total, filters, list(eff["sites"]), page, per))
+
+    async def clients(request: web.Request) -> web.Response:
+        _, _, eff = state()
+        ctx = ctx_for(request, eff)
+        return html(pages.clients_page(ctx, db_read(lambda db: summary(db, ctx.hours))))
+
+    async def client(request: web.Request) -> web.Response:
+        _, st, eff = state()
+        ctx = ctx_for(request, eff)
+        ip = request.query.get("ip", "").strip()
+        try:
+            ip = str(ipaddress.ip_address(ip))
+        except ValueError:
+            raise web.HTTPFound("/clients") from None
+        addr = ipaddress.ip_address(ip)
+        nets = [*eff["allow_base"], *eff["allow_extra"]]
+        allowed = any(addr in ipaddress.ip_network(n, strict=False) for n in nets if _valid_net(n))
+        info = {"shared": engine_rules.shared_name(ip), "allowed": allowed, "allowed_here": ip in eff["allow_extra"],
+                "blocked_until": st.blocks.get(ip, 0) if st.blocks.get(ip, 0) > ctx.now else 0}
+        record = db_read(lambda db: store.client(db, ip))
+        if record and record.get("last_ua"):
+            kind, name = bots.classify(record["last_ua"], ip, policy, bots.Verified(crawlers_path, check_every=0))
+            info["crawler"] = name if kind == "crawler" else None
+        return html(pages.client_page(ctx, ip, record, info))
+
+    async def rules_view(request: web.Request) -> web.Response:
+        _, _, eff = state()
+        ctx = ctx_for(request, eff)
+        hits = db_read(lambda db: store.rule_hits(db, ctx.hours))
+        return html(pages.rules_page(ctx, rule_list, eff["sites"], hits))
+
+    async def bots_view(request: web.Request) -> web.Response:
+        _, st, eff = state()
+        ctx = ctx_for(request, eff)
+        try:
+            crawl = json.loads(crawlers_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            crawl = {}
+        off = set(st.crawlers_off)
+        cl = [{"name": c.name, "user_agent": c.user_agent.pattern, "ranges": c.ranges, "rdns": c.rdns,
+               "on": c.name not in off} for c in policy.crawlers]
+        return html(pages.bots_page(ctx, eff["sites"], cl, st.previews, crawl, db_read(store.traffic)))
+
+    async def proposals_view(request: web.Request) -> web.Response:
+        _, _, eff = state()
+        ctx = ctx_for(request, eff)
+        data = feeds.load(feeds_path)
+        wanted = {p["id"]: p["value"] for p in data["proposals"] if p["status"] in ("pending", "approved")}
+
+        def read(db):
+            return store.ua_seen(db, wanted, ctx.now - 30 * 86400), store.feed_impact(db, ctx.hours, ctx.now)
+        seen, impact = db_read(read)
+        return html(pages.proposals_page(ctx, data, seen, impact, app[FEED_RUN]["running"]))
+
+    async def game_view(request: web.Request) -> web.Response:
+        _, st, eff = state()
+        ctx = ctx_for(request, eff)
+        gid = request.query.get("id", "")[:40]
+        if gid:
+            g = db_read(lambda db: store.game(db, gid))
+            if g is None:
+                raise web.HTTPFound("/game")
+            try:
+                step = int(request.query["step"])
+            except (KeyError, ValueError):
+                step = None
+            return html(game_page.one_game(ctx, g, step))
+        data = db_read(lambda db: store.games(db, ctx.hours, ctx.now))
+        return html(game_page.game_page(ctx, data, st.game is True, eff["sites"]))
+
+    async def settings_view(request: web.Request) -> web.Response:
+        _, st, eff = state()
+        ctx = ctx_for(request, eff)
+        return html(pages.settings_page(ctx, eff, st.blocks, st.history, notify.configured(),
+                                        notify.load(data_dir / notify.FILE_NAME)["daily_at"]))
+
+    async def action(request: web.Request) -> web.Response:
+        form = await request.post()
+        back = str(form.get("back", "/"))
+        if not back.startswith("/") or back.startswith("//") or "\\" in back:
+            back = "/"
+        if not same_origin(request) or not secrets.compare_digest(str(form.get("token", "")), token):
+            raise web.HTTPForbidden(text="This change did not come from the console page. Reload it and try again.\n")
+        config, st, eff = state()
+        who = request.remote or "?"
+        do = str(form.get("do", ""))
+        if do == "feed_run":
+            started = not app[FEED_RUN]["running"]
+            if started:
+                asyncio.get_running_loop().create_task(feed_run(app, known_sigs))
+            msg = t("Scan started; reload the page in a minute.", "Tarama başladı; bir dakika sonra sayfayı yenileyin.") \
+                if started else t("A scan is already running.", "Zaten bir tarama sürüyor.")
+            raise web.HTTPSeeOther(back + ("&" if "?" in back else "?") + urlencode({"msg": msg}))
+        if do == "telegram_now":
+            text = db_read(lambda db: notify.daily_text(db, notify.yesterday(time.time()), eff["mode"],
+                                                        feeds.digest_line(feeds_path)))
+            msg = (t("Yesterday's summary was sent to Telegram.", "Dünün özeti Telegram'a gönderildi.")
+                   if await notify.send(text) else
+                   t("!Telegram did not take the message. Check the token and the chat id; the reason is in the admin log.",
+                     "!Telegram mesajı kabul etmedi. Token ve sohbet kimliğini kontrol edin; nedeni admin logunda."))
+            raise web.HTTPSeeOther(back + ("&" if "?" in back else "?") + urlencode({"msg": msg}))
+        try:
+            if do.startswith("feed_"):
+                msg = feeds.decide(feeds_path, st, do, form, who)
+            else:
+                msg = apply_action(do, form, st, eff, config, who, rule_ids, {c.name for c in policy.crawlers})
+        except ValueError as exc:
+            msg = "!" + str(exc)
+        else:
+            st.save(settings_path)
+        sep = "&" if "?" in back else "?"
+        raise web.HTTPSeeOther(back + sep + urlencode({"msg": msg}))
+
+    async def api(request: web.Request) -> web.Response:
+        return web.json_response(db_read(lambda db: summary(db, hours_of(request))), headers={"Cache-Control": "no-store"})
+
+    async def healthz(_: web.Request) -> web.Response:
+        return web.Response(text="ok\n")
+
+    async def on_startup(app: web.Application) -> None:
+        app[NOTIFY] = asyncio.create_task(_notify_loop(app, lambda: state()[2]["mode"]))
+        app[CRAWLERS] = asyncio.create_task(_crawler_loop(app))
+        app[FEEDS] = asyncio.create_task(_feeds_loop(app, known_sigs))
+
+    async def on_cleanup(app: web.Application) -> None:
+        app[NOTIFY].cancel()
+        app[CRAWLERS].cancel()
+        app[FEEDS].cancel()
+
+    if background:   # the notifications and the crawler list; tests run without them
+        app.on_startup.append(on_startup)
+        app.on_cleanup.append(on_cleanup)
+    for path, handler in (("/", overview), ("/events", events), ("/clients", clients), ("/client", client),
+                          ("/rules", rules_view), ("/bots", bots_view), ("/proposals", proposals_view),
+                          ("/game", game_view), ("/settings", settings_view)):
+        app.router.add_get(path, handler)
+    app.router.add_post("/action", action)
+    app.router.add_get("/api/summary", api)
+    app.router.add_get("/healthz", healthz)
+    return app
+
+
+def _valid_net(text: str) -> bool:
+    try:
+        ipaddress.ip_network(text, strict=False)
+        return True
+    except ValueError:
+        return False
+
+
+@web.middleware
+async def _guard(request: web.Request, handler):
+    if request.path != "/healthz" and not host_ok(request.host or "", request.app[HOSTS]):
+        return web.Response(status=421, text="Unknown host for this console.\n")
+    return await handler(request)
+
+
+def apply_action(do: str, form, st: settings.Settings, eff: dict[str, Any], config: dict[str, Any], who: str,
+                 rule_ids: set[str], crawler_names: set[str], now: float | None = None) -> str:
+    """Change ``st`` for one console action and note it; returns the message shown. ValueError: nothing changed."""
+    now = time.time() if now is None else now
+    value = str(form.get("value", "")).strip()[:100]
+
+    def site_name() -> str:
+        name = str(form.get("site", ""))
+        if name not in eff["sites"]:
+            raise ValueError(t("Unknown site.", "Bilinmeyen site."))
+        return name
+
+    def address() -> str:
+        try:
+            return str(ipaddress.ip_address(value))
+        except ValueError:
+            raise ValueError(t("Not an IP address.", "Bu bir IP adresi değil.")) from None
+
+    if do == "mode":
+        if value not in ("observe", "block"):
+            raise ValueError(t("Unknown mode.", "Bilinmeyen mod."))
+        st.mode = value
+        st.note("mode", value, who, now)
+        return t(f"Mode: {value}.", "Mod: " + ("engelleme" if value == "block" else "izleme") + ".")
+    if do == "allow_add":
+        try:
+            net = settings.network(value)
+        except ValueError:
+            raise ValueError(t("Not an address or network.", "Adres ya da ağ değil.")) from None
+        if net in st.allow_ips or net in eff["allow_base"]:
+            raise ValueError(t("Already on the allow list.", "Zaten izin listesinde."))
+        st.allow_ips.append(net)
+        st.note("allow_add", net, who, now)
+        return t(f"{net} is never scored now.", f"{net} artık hiç puanlanmaz.")
+    if do == "allow_remove":
+        if value not in st.allow_ips:
+            raise ValueError(t("Only addresses added here can be removed here.", "Yalnızca buradan eklenen adresler buradan çıkarılabilir."))
+        st.allow_ips.remove(value)
+        st.note("allow_remove", value, who, now)
+        return t(f"{value} removed from the allow list.", f"{value} izin listesinden çıkarıldı.")
+    if do == "block":
+        ip = address()
+        try:
+            hours = int(str(form.get("hours", "24")))
+        except ValueError:
+            hours = 24
+        if hours not in (0, 1, 24, 168, 720):
+            raise ValueError(t("Unknown duration.", "Bilinmeyen süre."))
+        until = now + (hours * 3600 if hours else 100 * 365 * 86400)
+        st.blocks[ip] = until
+        st.note("block", f"{ip} {hours or '∞'} h", who, now)
+        return t(f"{ip} is refused now.", f"{ip} artık reddediliyor.")
+    if do == "unblock":
+        ip = address()
+        if st.blocks.pop(ip, None) is None:
+            raise ValueError(t("That address was not blocked by hand.", "Bu adres elle engellenmemişti."))
+        st.note("unblock", ip, who, now)
+        return t(f"Block on {ip} lifted.", f"{ip} engeli kaldırıldı.")
+    if do == "clear":
+        ip = address()
+        st.clears = {k: v for k, v in st.clears.items() if v > now - 3 * 86400}
+        st.clears[ip] = now
+        st.note("clear", ip, who, now)
+        return t(f"Score of {ip} reset.", f"{ip} puanı sıfırlandı.")
+    if do == "site_bots":
+        name = site_name()
+        val = {"on": "block", "off": "allow"}.get(value, value)
+        if val not in bots.POLICIES:
+            raise ValueError(t("Unknown bot policy.", "Bilinmeyen bot politikası."))
+        st.site(name)["bots"] = val
+        st.note("site_bots", f"{name}: {val}", who, now)
+        return {"block": t(f"{name}: bots refused.", f"{name}: botlar reddediliyor."),
+                "hostile": t(f"{name}: only hostile bots refused.", f"{name}: yalnız kötü niyetli botlar reddediliyor."),
+                "allow": t(f"{name}: bots allowed.", f"{name}: botlar serbest.")}[val]
+    if do == "rule":
+        name, rid = site_name(), str(form.get("rule", ""))
+        if rid not in rule_ids:
+            raise ValueError(t("Unknown rule.", "Bilinmeyen kural."))
+        off = set(eff["sites"][name]["disable"])
+        off.discard(rid) if value == "on" else off.add(rid)
+        st.site(name)["disable"] = sorted(off)
+        st.note("rule", f"{name}: {rid} {value}", who, now)
+        return t(f"{rid} is {value} on {name}.", f"{rid}, {name} için {'açık' if value == 'on' else 'kapalı'}.")
+    if do == "crawler":
+        name = str(form.get("name", ""))
+        if name not in crawler_names:
+            raise ValueError(t("Unknown crawler.", "Bilinmeyen tarayıcı."))
+        off = set(st.crawlers_off)
+        off.discard(name) if value == "on" else off.add(name)
+        st.crawlers_off = sorted(off)
+        st.note("crawler", f"{name} {value}", who, now)
+        return t(f"Crawler {name}: {'passes' if value == 'on' else 'refused'}.",
+                 f"{name} tarayıcısı: {'geçer' if value == 'on' else 'reddedilir'}.")
+    if do == "previews":
+        st.previews = value == "on"
+        st.note("previews", value, who, now)
+        return t(f"Link previews: {'pass' if st.previews else 'refused'}.",
+                 f"Bağlantı önizlemeleri: {'geçer' if st.previews else 'reddedilir'}.")
+    if do == "game":
+        if value not in ("on", "off"):
+            raise ValueError(t("Unknown value.", "Bilinmeyen değer."))
+        st.game = value == "on"
+        st.note("game", value, who, now)
+        return t(f"Game trap: {value}. The proxy applies it within 15 s.",
+                 f"Oyun tuzağı {'açıldı' if st.game else 'kapatıldı'}. Proxy 15 sn içinde uygular.")
+    raise ValueError(t("Unknown action.", "Bilinmeyen işlem."))
+
+
+def main(db_path: str, host: str, port: int, mode: str, config_path: str | None = None) -> None:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    # Wait for the proxy to create the database on first start.
+    for _ in range(60):
+        if os.path.exists(db_path):
+            break
+        time.sleep(1)
+    web.run_app(make_app(db_path, mode, config_path), host=host, port=port, access_log=None)

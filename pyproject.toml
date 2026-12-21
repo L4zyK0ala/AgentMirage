@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "agentmirage"
+dynamic = ["version"]
+description = "Detect and block AI-driven attack tooling (ARTEX, Cairn, PentAGI, HexStrike, CyberStrikeAI) in front of web services"
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.11"
+dependencies = ["aiohttp>=3.10", "pyyaml>=6.0"]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "Topic :: Internet :: WWW/HTTP",
+  "Topic :: Security",
+]
+
+[project.scripts]
+agentmirage = "agentmirage.__main__:main"
+
+[tool.setuptools]
+packages = ["agentmirage"]
+
+[tool.setuptools.dynamic]
+version = {attr = "agentmirage.__version__"}
+
+[tool.setuptools.package-data]
+agentmirage = ["rules/*.yaml", "data/*.json", "schema.sql"]

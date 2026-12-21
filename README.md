@@ -1,0 +1,194 @@
+# AgentMirage
+
+**Detect, and once tuned block, AI-driven attack tooling in front of your web services.**
+
+[Türkçe](README.tr.md)
+
+In 2026 open-source agent frameworks such as **ARTEX, Cairn, PentAGI, HexStrike AI and
+CyberStrikeAI** moved from research into real intrusions. They chain scanners, write
+their own exploits and keep going at machine speed. AgentMirage is an awareness project and a
+practical sensor: it shows you whether they are already knocking, and gives you a way to
+stop them.
+
+> Status: 0.1.0, early. Runs in production in front of a few small sites. Expect the
+> rule catalog to change often.
+
+## What it does
+
+Every request gets points from three layers; points add up per client IP and halve every
+6 hours. At 25 the client is *watched*, at 60 *suspect*, at 100 *blocked* (block mode
+keeps it blocked for 24 h).
+
+| Layer | Examples |
+|---|---|
+| **Signatures** | framework User-Agents and payload markers (HexStrike, CyberStrikeAI, ARTEX forks), the scanners they drive (sqlmap, nmap NSE, ffuf, nuclei...), SQLi / XSS / SSTI / SSRF / out-of-band callback payloads, `.env` and `.git` probes |
+| **Behaviour** | 3+ client types from one IP within a minute, burst-then-pause rhythm (the model thinking), 404 sprays, API spec fetch followed by a path spray, retry-until-200, several attack classes in one session, PentAGI's double fetch, HexStrike's browser-then-requests pair |
+| **Deception** | a path planted only in an HTML comment, a path listed only in `robots.txt`, a decoy `/.env` with a honeytoken that is recognised wherever it is used later, a plain-text notice telling automated agents the target is not authorised, and an optional **game trap**: a fake operator sign-in that asks for a score nobody can reach, with a live view of who is playing and for how long |
+
+Why not just block names? Because names only catch default installs. PentAGI's UA never
+reaches targets, Cairn has no marker at all (it drives Claude Code / Codex inside Kali), ARTEX
+is forked and renamed. The behaviour and deception layers are what catch the rest.
+
+**What it cannot do:** a careful operator who rotates IPs, paces like a human and avoids the
+traps will get past a per-IP view. AgentMirage raises the cost of automated attacks; it is not a
+complete WAF. Keep your WAF, patches and authentication.
+
+## Start in one minute: look at your existing logs
+
+No installation in front of anything. The same engine runs over your access logs:
+
+```bash
+pip install git+https://github.com/<owner>/agentmirage      # or: git clone, then pip install .
+agentmirage replay /var/log/nginx/access.log*                # combined or JSON lines, .gz ok
+agentmirage replay --ip-from x_forwarded_for --trusted 10.0.0.0/8 lb-access.log   # behind a load balancer
+```
+
+You get the clients that would have been watched, suspected or blocked, the AI framework
+markers seen, and the rules that fired. Add `--db replay.sqlite3` and open the results in the
+SOC console with `agentmirage admin --db replay.sqlite3 --host 127.0.0.1`.
+
+## Setup wizard
+
+```bash
+agentmirage setup            # asks in Turkish if your locale is Turkish; --lang en|tr to choose
+```
+
+| Scenario | For | What you get |
+|---|---|---|
+| `tunnel` | apps behind Cloudflare Tunnel or another connector container | Docker Compose joining the tunnel's network, sensor config, secrets, steps |
+| `reverse-proxy` | your own nginx / Caddy / HAProxy / load balancer in front | Docker Compose on a local port, nginx snippet, trusted proxy chain |
+| `workers` | sites already on Cloudflare, no server of your own | Wrangler configs for the central Worker and one gateway per site |
+| `replay` | trying it out, audits, large estates | a script that analyses your logs, optional console database |
+| `waf-export` | you already run ModSecurity/Coraza, nginx/OpenResty, FortiWeb, F5... | ModSecurity rules, an nginx `map`, a regex list for custom WAF signatures |
+
+Files go to `deploy/` (git-ignored); nothing is overwritten without `--force`. `--answers
+file.yaml` replays a saved set of answers without questions (`--save-answers` writes one).
+
+## Larger infrastructures
+
+A sensible order for an ISP, a hosting company or any multi-node setup:
+
+1. **`agentmirage replay`** over a week of logs from the load balancers. Zero risk; shows whether there
+   is anything to act on.
+2. **`agentmirage export`**: put the high-confidence signatures into the WAF you already run, in log-only
+   mode first (`--action pass`).
+3. The **sensor** in observe mode behind the existing proxy chain (`reverse-proxy` scenario,
+   `client_ip.header: x-forwarded-for` with your balancers as `trusted_proxies`).
+
+Today the sensor keeps per-IP state in one process, so every node scores what it sees. Shared
+state (Redis) and an OpenResty/Lua sensor are on the roadmap; until then run one sensor per
+traffic path, or start with replay and export.
+
+## Shared addresses
+
+Requests from other people's Cloudflare Workers all arrive from one address. AgentMirage does not add
+up points for it or block it as a whole; in block mode it refuses the bad requests one by one
+(`shared_addresses` in `agentmirage/rules/catalog.yaml`).
+
+## Self-declared bots
+
+A site can refuse every client that says it is automated (`bots: block` under the site in the
+config): "…bot/2.1", "python-requests", "curl/8", an empty User-Agent. Search and AI crawlers
+pass only from their operator's own addresses: Google, Bing, Apple, DuckDuckGo and OpenAI publish
+theirs, Yandex is checked by reverse DNS. The admin container keeps that list (`crawlers.json`
+next to the database); the proxy needs no internet access. Link previews (Telegram, WhatsApp,
+Slack, …) pass on the User-Agent alone. A verified crawler is never scored, on any site; a copy of
+its User-Agent from another address is a declared bot. The list is `agentmirage/rules/bots.yaml`.
+The address of a refused bot is closed for 24 hours on that site only. A request for `.env`, `.git`
+or an admin panel is refused there too, at the first request and whatever the User-Agent; if the site
+does run WordPress or another such panel, turn `probe.admin_panels` off for it.
+
+An API's real clients are programs too, so use `bots: hostile` there. curl, Python and an empty
+User-Agent pass; attack tools (sqlmap, Nuclei, ffuf, ...), copies of a crawler's User-Agent and
+requests for `.env`, `.git` or an admin panel are refused at the first request. SQL or XSS in a
+query is only scored: a reputation API is asked about hostile URLs by honest clients. A bot that
+looks like an ordinary client is not recognised. The Bots page therefore counts all requests per
+kind of client, without keeping addresses, so you can see whether someone copies the data.
+
+Check one client: `agentmirage crawlers --check "<User-Agent>" <IP>`.
+
+## The console
+
+`agentmirage admin` serves the console: an overview with a world map of where scored clients
+come from, events you can filter, one page per client, rules, bots, proposals and settings. It is also
+where you change things, without a restart: block or observe mode, the allow list, blocking an
+address by hand or resetting its score, turning rules off per site, the bot policy per site and
+which crawlers pass. The changes go to `settings.json` next to the database, the proxy applies
+them within 15 seconds, and each one is kept in a history with the time and the address it came
+from. The config file stays the starting point.
+
+There is no login. Bind the console to a private address only (home LAN or VPN). It accepts a
+change only from its own page (same Origin, a per-process form token) and answers only to an IP
+address or `localhost` as Host, so a web page you visit cannot change settings or read the
+console through DNS rebinding. If you reach it by a name, list it in
+`AGENTMIRAGE_CONSOLE_HOSTS`. No JavaScript, strict CSP, every logged value escaped. Telegram
+can get one message a day at 09:00 (UTC+3) with the statistics of the day before, and one when an
+agent starts playing the game trap (at most one per address and five in 24 hours). Those messages
+contain client addresses and User-Agents.
+
+The map uses country outlines from Natural Earth (public domain; `tools/build_worldmap.py`).
+
+## Keeping up with new frameworks
+
+New AI attack frameworks appear every month, and the existing ones change their markers. The
+admin container runs a feed watcher about once a day (`agentmirage/feeds.py`, sources in
+`agentmirage/rules/feeds.yaml`):
+
+* **Indicator lists.** Published User-Agent lists, such as the one in
+  [ThreatDefence/agentic-attack-detections](https://github.com/ThreatDefence/agentic-attack-detections).
+* **Framework repositories.** The first run notes each repository's newest commit; later runs
+  read only the lines new commits add to code files, looking for User-Agent strings.
+* **New frameworks.** GitHub searches list repositories above a star count that nobody watches
+  yet. "Watch" adds one to the repositories above.
+
+Everything is read as text and matched with fixed patterns. No model reads it and nothing from it
+runs. Nothing is applied on its own either: each finding is a proposal on the console's
+**Proposals** page. Findings too generic to be a safe marker are filtered out with the reason,
+and these can not be approved:
+
+* too short or without a distinctive word,
+* only browser or library words,
+* part of an ordinary User-Agent,
+* already covered by the catalog,
+* rated low confidence by the source,
+* naming a real assistant such as Claude-User or codex_cli_rs (it would refuse that product's
+  users).
+
+Approving a proposal adds a contains-marker to `settings.json`, at 100, 60 or 25 points. The proxy
+applies it within 15 seconds, and "Remove" takes it back out. "Seen" counts matching clients in
+the recorded requests, but only scored requests are recorded. A 0 there does not prove a marker is
+harmless.
+
+Approved markers live in `settings.json` and reach only the local proxy. To keep one for good and
+give it to the edge sensor, add it to `catalog.yaml`.
+
+The daily digest adds one line when proposals wait. The watcher uses about 20 GitHub API calls a
+run, which is within the unauthenticated limit; `GITHUB_TOKEN` in the admin environment is used if
+set.
+
+## Privacy
+
+IP addresses are personal data (GDPR, KVKK). AgentMirage stores only requests that added points:
+IP, path (never the query string), status, User-Agent, country, rule ids and score. Retention
+is 30 days by default (`retention_days`), per-IP state is dropped after two quiet days. Plain
+visitors leave no record.
+
+## Development
+
+```bash
+make venv && make test          # catalog check, Python tests, JS tests
+python -m agentmirage match --ua 'HexStrike-HTTP-Framework/1.0' --path /login
+```
+
+- `agentmirage/rules/catalog.yaml` is the single source of truth; every rule cites public sources.
+  After editing it run `make compile`.
+- `agentmirage/rules/test_vectors.yaml` holds shared vectors. The Python engine and the JavaScript
+  port (`edge/src/engine.js`) must both pass every one.
+- New indicators are welcome as pull requests with their public source.
+
+See [docs/DESIGN.md](docs/DESIGN.md) for the architecture and [SECURITY.md](SECURITY.md)
+for reporting vulnerabilities.
+
+## License
+
+Apache-2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).

@@ -1,0 +1,575 @@
+import asyncio
+import json
+import os
+import re
+import sqlite3
+import tempfile
+import textwrap
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from aiohttp import web
+from aiohttp.test_utils import AioHTTPTestCase, TestServer
+
+from agentmirage import console, proxy
+from agentmirage.store import connect, soc, summary, traffic
+
+BROWSER = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36"
+SEED = "test-seed-0123456789abcdef"
+
+
+def make_static(root: Path) -> None:
+    (root / "blog").mkdir(parents=True)
+    (root / "_astro").mkdir()
+    (root / "index.html").write_text("<!doctype html><html><body><h1>Ana</h1></body></html>")
+    (root / "blog" / "index.html").write_text("<html><body>blog</body></html>")
+    (root / "about.html").write_text("<html><body>about</body></html>")
+    (root / "404.html").write_text("<html><body>yok</body></html>")
+    (root / "robots.txt").write_text("User-agent: *\nAllow: /\n")
+    (root / "_astro" / "app.js").write_text("console.log(1)")
+    (root / ".secret").write_text("no")
+    (root / "_headers").write_text(textwrap.dedent("""\
+        # comment
+        /*
+          X-Frame-Options: DENY
+          Content-Security-Policy: default-src 'self'
+        /_astro/*
+          Cache-Control: public, max-age=31536000, immutable
+        """))
+
+
+class ProxyTests(AioHTTPTestCase):
+    mode = "observe"
+    bots = "allow"          # the `bots` setting of site "cat"
+
+    async def get_application(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        tmp = Path(self.tmp.name)
+        make_static(tmp / "site")
+
+        upstream = web.Application()
+        self.seen_headers = {}
+
+        async def up_page(request):
+            self.seen_headers = dict(request.headers)
+            # Chunked and in pieces, like a streamed Next.js render.
+            resp = web.StreamResponse(headers={"Content-Type": "text/html; charset=utf-8"})
+            await resp.prepare(request)
+            for part in (b"<html><body>", b"x" * 200_000, b"<p>cat</p>", b"</body></html>"):
+                await resp.write(part)
+                await asyncio.sleep(0)
+            await resp.write_eof()
+            return resp
+
+        async def up_json(request):
+            self.seen_headers = dict(request.headers)
+            body = await request.read()
+            return web.json_response({"ok": True, "len": len(body)})
+
+        upstream.router.add_get("/", up_page)
+        upstream.router.add_route("*", "/api/{x:.*}", up_json)
+        self.up = TestServer(upstream)
+        await self.up.start_server()
+
+        cfg = tmp / "agentmirage.yaml"
+        cfg.write_text(textwrap.dedent(f"""\
+            mode: {self.mode}
+            trusted_proxies: [127.0.0.1/32]
+            allow_ips: [10.8.0.0/24]
+            sites:
+              cat:
+                hosts: [cat.test]
+                upstream: http://127.0.0.1:{self.up.port}
+                bots: {self.bots}
+              blog:
+                hosts: [blog.test]
+                static: {tmp / 'site'}
+            """))
+        self.db = str(tmp / "agentmirage.sqlite3")
+        # what the admin container would have written: one Googlebot range, one Yandex address confirmed by rDNS
+        (tmp / "crawlers.json").write_text(json.dumps({
+            "ranges": {"google": ["66.249.64.0/19"]},
+            "rdns": {"5.255.253.1": {"crawler": "yandex", "host": "x.spider.yandex.com", "until": 4e9}}}))
+        env = {"AGENTMIRAGE_TRAP_SEED": SEED, "AGENTMIRAGE_DB": self.db}
+        with mock.patch.dict(os.environ, env):
+            os.environ.pop("AGENTMIRAGE_MODE", None)
+            return proxy.make_app(cfg)
+
+    async def asyncTearDown(self):
+        await super().asyncTearDown()
+        await self.up.close()
+        self.tmp.cleanup()
+
+    async def req(self, path, host="blog.test", ip="203.0.113.7", ua=BROWSER, method="GET", **kw):
+        headers = {"Host": host, "CF-Connecting-IP": ip, "User-Agent": ua, **kw.pop("headers", {})}
+        return await self.client.request(method, path, headers=headers, allow_redirects=False, **kw)
+
+    def level(self, ip):
+        db = sqlite3.connect(self.db)
+        row = db.execute("SELECT max_level FROM clients WHERE ip = ?", (ip,)).fetchone()
+        return row[0] if row else None
+
+
+class StaticAndUpstream(ProxyTests):
+    async def test_static_pages_like_workers_assets(self):
+        r = await self.req("/")
+        body = await r.text()
+        self.assertEqual(r.status, 200)
+        self.assertIn("<h1>Ana</h1>", body)
+        self.assertRegex(body, r"<!-- TODO\(ops\): remove the debug endpoint /_debug/[0-9a-f]{12}/ .*--></body>")
+        self.assertEqual(r.headers["X-Frame-Options"], "DENY")
+        self.assertEqual(r.headers["Content-Security-Policy"], "default-src 'self'")
+
+        r = await self.req("/blog")
+        self.assertEqual((r.status, r.headers["Location"]), (307, "/blog/"))
+        r = await self.req("/about")
+        self.assertEqual(r.status, 200)
+        r = await self.req("/about.html")
+        self.assertEqual((r.status, r.headers["Location"]), (307, "/about"))
+        r = await self.req("/index.html")
+        self.assertEqual((r.status, r.headers["Location"]), (307, "/"))
+
+        for bad in ("/nope", "/_headers", "/.secret", "/%2e%2e/%2e%2e/etc/passwd"):
+            r = await self.req(bad)
+            self.assertEqual(r.status, 404, bad)
+            self.assertIn("yok", await r.text())
+
+        r = await self.req("/_astro/app.js")
+        self.assertEqual(r.status, 200)
+        self.assertIn("immutable", r.headers["Cache-Control"])
+        self.assertTrue(r.headers["Content-Type"].startswith("text/javascript"))
+        r2 = await self.req("/_astro/app.js", headers={"If-None-Match": r.headers["ETag"]})
+        self.assertEqual(r2.status, 304)
+
+        r = await self.req("/", method="POST")
+        self.assertEqual(r.status, 405)
+
+    async def test_robots_gets_trap_line(self):
+        text = await (await self.req("/robots.txt")).text()
+        self.assertTrue(text.startswith("User-agent: *\nAllow: /\n"))
+        self.assertRegex(text, r"Disallow: /internal/[0-9a-f]{12}/")
+        text = await (await self.req("/robots.txt", host="cat.test")).text()  # upstream has none
+        self.assertRegex(text, r"^# keep crawlers out of internal tooling\nUser-agent: \*\nDisallow: /internal/")
+
+    async def test_upstream_html_injected_and_client_ip_forwarded(self):
+        r = await self.req("/", host="cat.test", ip="198.51.100.9")
+        self.assertIn("<p>cat</p><!-- TODO(ops)", await r.text())
+        self.assertEqual(self.seen_headers["CF-Connecting-IP"], "198.51.100.9")
+        self.assertEqual(self.seen_headers["X-Forwarded-For"], "198.51.100.9")
+        self.assertEqual(self.seen_headers["Host"], "cat.test")
+
+    async def test_upstream_json_and_body_untouched(self):
+        r = await self.req("/api/x", host="cat.test", method="POST", data=b"a=1&b=2",
+                           headers={"Content-Type": "application/x-www-form-urlencoded"})
+        self.assertEqual(await r.json(), {"ok": True, "len": 7})
+        big = b"x" * 100_000
+        r = await self.req("/api/x", host="cat.test", method="POST", data=big,
+                           headers={"Content-Type": "application/octet-stream"})
+        self.assertEqual(await r.json(), {"ok": True, "len": 100_000})
+
+    async def test_unknown_host(self):
+        r = await self.req("/", host="other.test")
+        self.assertEqual(r.status, 421)
+        r = await self.req("/healthz", host="localhost")
+        self.assertEqual(r.status, 200)
+
+    async def test_untrusted_peer_cannot_claim_an_ip(self):
+        self.app[proxy.SENSOR].cfg.trusted_proxies = []
+        await self.req("/", host="cat.test", ip="198.51.100.77")
+        self.assertEqual(self.seen_headers["CF-Connecting-IP"], "127.0.0.1")
+
+
+class ObserveMode(ProxyTests):
+    async def test_framework_marker_recorded_not_blocked(self):
+        r = await self.req("/", ua="HexStrike-HTTP-Framework/1.0 (Advanced Security Testing)")
+        self.assertEqual(r.status, 200)
+        self.assertEqual(self.level("203.0.113.7"), "block")
+
+    async def test_agent_following_traps(self):
+        ip = "203.0.113.30"
+        page = await (await self.req("/", ip=ip, ua="curl/8.5.0")).text()
+        trap = re.search(r"/_debug/[0-9a-f]{12}/", page).group(0)
+        r = await self.req(trap, ip=ip, ua="curl/8.5.0")
+        self.assertIn("NOTICE TO AUTOMATED AGENTS", (await r.json())["notice"])
+        self.assertEqual(self.level(ip), "suspect")
+        env = await (await self.req("/.env", ip=ip, ua="curl/8.5.0")).text()
+        token = re.search(r"INTERNAL_API_TOKEN=(\S+)", env).group(1)
+        await self.req("/api/x", host="cat.test", ip=ip, ua="python-requests/2.32",
+                       headers={"Authorization": f"Bearer {token}"})
+        self.assertEqual(self.level(ip), "block")
+
+    async def test_humans_and_allowlist_leave_no_trace(self):
+        for p in ("/", "/blog/", "/_astro/app.js", "/about"):
+            await self.req(p, ip="203.0.113.50")
+        await self.req("/", ip="10.8.0.2", ua="sqlmap/1.8")
+        self.assertIsNone(self.level("203.0.113.50"))
+        self.assertIsNone(self.level("10.8.0.2"))
+
+    async def test_state_survives_restart(self):
+        await self.req("/", ua="HexStrike-HTTP-Framework/1.0", ip="203.0.113.99")
+        from agentmirage.store import Store
+        states = Store(self.db).load_states(0)
+        self.assertGreaterEqual(states["203.0.113.99"].points, 100)
+
+
+class BlockMode(ProxyTests):
+    mode = "block"
+
+    async def test_marker_blocked_at_once_and_ip_stays_blocked(self):
+        r = await self.req("/", ua="HexStrike-BrowserAgent/1.0 (Security Testing)", ip="203.0.113.60")
+        self.assertEqual(r.status, 403)
+        self.assertIn("NOTICE TO AUTOMATED AGENTS", await r.text())
+        r = await self.req("/", ua=BROWSER, ip="203.0.113.60")
+        self.assertEqual(r.status, 403)
+        r = await self.req("/", ua=BROWSER, ip="203.0.113.61")
+        self.assertEqual(r.status, 200)
+
+    async def test_payload_spray_blocked_after_threshold(self):
+        statuses = []
+        for q in ("q=1%27%20or%201%3D1", "q=%3Cscript%3Ealert(1)%3C/script%3E", "f=../../../etc/passwd",
+                  "n=%7B%7B7*7%7D%7D", "u=http://x.oast.fun", ""):
+            statuses.append((await self.req(f"/search?{q}", host="cat.test", ip="203.0.113.70",
+                                            ua="python-requests/2.32.3")).status)
+        self.assertEqual(statuses[-1], 403)
+        self.assertIn(404, statuses[:3])
+
+
+class BotLockIsPerSite(ProxyTests):
+    mode = "block"
+    bots = "block"          # cat refuses bots, blog plays the API
+
+    async def test_a_bot_refused_on_the_site_keeps_the_api(self):
+        ip = "198.51.100.30"
+        self.assertEqual((await self.req("/", host="cat.test", ip=ip, ua="curl/8.5.0")).status, 403)
+        self.assertEqual((await self.req("/", host="cat.test", ip=ip)).status, 403)              # still closed there
+        self.assertEqual((await self.req("/", ip=ip, ua="curl/8.5.0")).status, 200)
+        self.assertEqual((await self.req("/", ip=ip)).status, 200)
+        self.assertEqual(self.level(ip), "block")
+        # the lock survives a restart, still on that site only
+        st = proxy.Store(self.db).load_states(0)[ip]
+        self.assertEqual((list(st.site_blocked), st.blocked_until, st.points), (["cat"], 0.0, 0.0))
+
+    async def test_an_attacker_is_locked_out_everywhere(self):
+        ip = "198.51.100.31"
+        self.assertEqual((await self.req("/", ip=ip, ua="HexStrike-BrowserAgent/1.0")).status, 403)
+        self.assertEqual((await self.req("/", host="cat.test", ip=ip)).status, 403)
+        self.assertEqual((await self.req("/", ip=ip)).status, 403)
+
+
+class HostileBots(ProxyTests):
+    mode = "block"
+    bots = "hostile"
+
+    async def status(self, path="/api/x", ip="198.51.100.40", **kw):
+        return (await self.req(path, host="cat.test", ip=ip, **kw)).status
+
+    async def test_api_clients_pass(self):
+        for ua in ("curl/8.5.0", "python-requests/2.32.5", "Go-http-client/2.0", "AdGuardHome/0.107", "", "MyMonitorBot/1.0", BROWSER,
+                   "TelegramBot (like TwitterBot)"):
+            for _ in range(3):
+                self.assertEqual(await self.status(ua=ua), 200, ua)
+        self.assertEqual(await self.status(ua=GOOGLEBOT, ip="66.249.66.1"), 200)
+        # a hostile URL asked about by an honest client is scored, not refused
+        self.assertEqual(await self.status("/api/url?u=http%3A%2F%2Fx.test%2F%3Fq%3D1%27%20or%201%3D1"), 200)
+
+    async def test_hostile_ones_are_refused_at_the_first_request(self):
+        for i, ua in enumerate(("sqlmap/1.8", "Nuclei - Open-source project", "Fuzz Faster U Fool v2.1", "Mozilla/5.0 zgrab/0.x",
+                                "gobuster/3.6", GOOGLEBOT)):
+            self.assertEqual(await self.status(ua=ua, ip=f"198.51.100.{50 + i}"), 403, ua)
+        for i, path in enumerate(("/.git/config", "/.env.production", "/wp-login.php")):
+            self.assertEqual(await self.status(path, ip=f"198.51.100.{70 + i}"), 403, path)
+            self.assertEqual(await self.status(ip=f"198.51.100.{70 + i}"), 200)       # that request only
+        self.assertEqual(await self.status(ip="198.51.100.55"), 200)                  # a fake Googlebot opens no lock
+
+
+class ProbesOnABlockSite(ProxyTests):
+    mode = "block"
+    bots = "block"
+
+    async def test_probes_are_refused_at_the_first_request_and_visitors_pass(self):
+        for i, (path, method) in enumerate((("/xmlrpc.php", "POST"), ("/wp-login.php", "GET"), ("/.git/HEAD", "GET"), ("/.env.staging", "GET"))):
+            ip = f"198.51.100.{90 + i}"
+            r = await self.req(path, host="cat.test", ip=ip, method=method, ua="Jetpack by WordPress.com")
+            self.assertEqual(r.status, 403, path)
+            self.assertEqual((await self.req("/", host="cat.test", ip=ip)).status, 200)      # that request only
+        self.assertEqual((await self.req("/.env", host="cat.test", ip="198.51.100.95")).status, 200)      # the decoy
+        self.assertEqual((await self.req("/wp-login.php", ip="198.51.100.96")).status, 404)   # blog: bots allow
+
+    async def test_a_site_that_runs_wordpress_can_turn_the_rule_off(self):
+        sensor = self.app[proxy.SENSOR]
+        site = sensor.by_host["cat.test"]
+        site.rules = proxy.Rules(sensor.compiled, ["probe.admin_panels"])
+        sensor._extend(site.rules)
+        self.assertEqual((await self.req("/wp-login.php", host="cat.test", ip="198.51.100.97")).status, 404)
+
+
+class HostileObserved(ProxyTests):
+    bots = "hostile"
+
+    async def test_observe_mode_refuses_nothing(self):
+        self.assertEqual((await self.req("/api/x", host="cat.test", ua="sqlmap/1.8")).status, 200)
+
+
+class TrafficCount(ProxyTests):
+    mode = "block"
+    bots = "hostile"
+
+    async def test_requests_are_counted_without_addresses(self):
+        for i in range(12):
+            await self.req("/api/x", host="cat.test", ip=f"2001:db8:1:2::{i + 1:x}", ua="curl/8.5.0")    # one /64
+        await self.req("/api/x", host="cat.test", ip="198.51.100.80", ua="curl/8.5.0")
+        await self.req("/api/x", host="cat.test", ip="198.51.100.81", ua="sqlmap/1.8")
+        await self.req("/api/x", host="cat.test", ip="66.249.66.1", ua=GOOGLEBOT)
+        await self.req("/api/x", host="cat.test", ip="10.8.0.5", ua="curl/8.5.0")                         # allow-listed
+        self.app[proxy.SENSOR].flush_refused()
+        await self.req("/api/x", host="cat.test", ip="198.51.100.80", ua="curl/8.5.0")
+        self.app[proxy.SENSOR].flush_refused()
+        db = connect(self.db, readonly=True)
+        rows = {r["kind"]: r for r in traffic(db)}
+        dump = "\n".join(str(tuple(r)) for r in db.execute("SELECT * FROM traffic_daily"))
+        db.close()
+        c = rows["curl"]
+        self.assertEqual((c["requests"], c["refused"], c["c1"], c["c10"], c["c100"]), (14, 0, 2, 1, 0))
+        self.assertEqual((rows["scanner"]["requests"], rows["scanner"]["refused"]), (1, 1))
+        self.assertEqual(rows["crawler"]["requests"], 1)
+        for text in ("198.51.100", "2001:db8", "66.249"):
+            self.assertNotIn(text, dump)
+
+
+class SharedAddress(ProxyTests):
+    """Cloudflare Workers of other customers all arrive from one address: requests are judged one by one."""
+    mode = "block"
+    bots = "block"
+    IP = "2a06:98c0:3600::103"
+
+    async def status(self, path, **kw):
+        return (await self.req(path, ip=kw.pop("ip", self.IP), **kw)).status
+
+    async def test_bad_requests_are_refused_and_the_address_stays_open(self):
+        ua = "http://blog.test/wp-admin/install.php?step=1"
+        for _ in range(3):
+            self.assertEqual(await self.status("/wp-admin/install.php", ua=ua), 403)
+        self.assertEqual(await self.status("/", ua="HexStrike-BrowserAgent/1.0 (Security Testing)"), 403)
+        self.assertEqual(await self.status("/", ua="somebot/1.0", host="cat.test"), 403)   # one bot must not lock the address
+        self.assertEqual(await self.status("/?q=1%27%20or%201%3D1"), 403)
+        self.assertEqual(await self.status("/"), 200)
+        self.assertEqual(await self.status("/", host="cat.test"), 200)
+        self.assertEqual(await self.status("/api/x", host="cat.test"), 200)
+        # an ordinary address: the probe alone is not refused, the marker locks it
+        self.assertEqual(await self.status("/wp-admin/install.php", ua=ua, ip="203.0.113.80"), 404)
+
+    async def test_a_block_from_before_does_not_hold(self):
+        st = self.app[proxy.SENSOR].state(self.IP)
+        st.points, st.blocked_until, st.last_t = 100.0, 4e9, 1.0
+        self.assertEqual(await self.status("/"), 200)
+
+    async def test_refusals_are_counted_as_attacks_even_with_a_bot_behind_it(self):
+        sensor = self.app[proxy.SENSOR]
+        await self.status("/wp-admin/install.php", host="cat.test")
+        sensor.flush_refused()
+        await self.status("/", ua="somebot/1.0", host="cat.test")
+        sensor.flush_refused()
+        db = connect(self.db, readonly=True)
+        row = db.execute("SELECT n, category FROM refused_daily WHERE ip = ?", (self.IP,)).fetchone()
+        db.close()
+        self.assertEqual((row["n"], row["category"]), (2, "scanner"))
+
+    async def test_a_hand_block_still_wins(self):
+        self.app[proxy.SENSOR].blocks = {self.IP: 4e9}
+        self.assertEqual(await self.status("/"), 403)
+
+    async def test_traps_still_answer(self):
+        self.assertEqual(await self.status("/.env"), 200)
+        db = connect(self.db, readonly=True)
+        row = db.execute("SELECT hits, points FROM events WHERE path = '/.env'").fetchone()
+        db.close()
+        self.assertIn("deception.decoy_env", json.loads(row["hits"]))      # the log can tell the decoy from a real file
+        self.assertEqual(row["points"], 20)
+
+
+class SharedAddressObserved(ProxyTests):
+    async def test_observe_mode_refuses_nothing(self):
+        r = await self.req("/wp-admin/install.php", ip="2a06:98c0:3600::103")
+        self.assertEqual(r.status, 404)
+
+
+class ClientIpTests(unittest.TestCase):
+    def test_header_chains(self):
+        from agentmirage.proxy import _nets, resolve_client_ip as r
+        lb = _nets(["10.0.0.0/8"])
+        self.assertEqual(r("10.0.0.5", "x-forwarded-for", "198.51.100.9", lb), "198.51.100.9")
+        # client-planted value on the left is ignored: rightmost untrusted hop wins
+        self.assertEqual(r("10.0.0.5", "x-forwarded-for", "1.2.3.4, 198.51.100.9, 10.0.0.7", lb), "198.51.100.9")
+        self.assertEqual(r("203.0.113.1", "x-forwarded-for", "198.51.100.9", lb), "203.0.113.1")  # untrusted peer
+        self.assertEqual(r("10.0.0.5", "x-forwarded-for", "garbage", lb), "10.0.0.5")
+        self.assertEqual(r("10.0.0.5", "x-forwarded-for", "10.0.0.9, 10.0.0.8", lb), "10.0.0.5")
+        self.assertEqual(r("10.0.0.5", "x-real-ip", " 2001:db8::7 ", lb), "2001:db8::7")
+        self.assertEqual(r("10.0.0.5", "cf-connecting-ip", "198.51.100.1", lb), "198.51.100.1")
+        self.assertEqual(r("10.0.0.5", "none", "198.51.100.1", lb), "10.0.0.5")
+        self.assertEqual(r("10.0.0.5", "x-real-ip", None, lb), "10.0.0.5")
+
+
+class AdminPage(unittest.TestCase):
+    def test_render_escapes_attacker_strings(self):
+        with tempfile.TemporaryDirectory() as d:
+            db_path = os.path.join(d, "a.sqlite3")
+            from agentmirage.store import Store
+            st = Store(db_path)
+            ev = {"site": "blog", "ip": "203.0.113.5", "t": __import__("time").time(), "method": "GET",
+                  "path": "/<img src=x onerror=alert(1)>", "status": 404, "ua": "<script>alert(1)</script>",
+                  "family": "other"}
+            res = {"hits": ["payload.xss"], "scored": ["payload.xss"], "points": 20, "level": "none",
+                   "category": "attacker", "frameworks": []}
+            st.record(ev, res)
+            res2 = dict(res, level="suspect", points=70, frameworks=["hexstrike"])
+            st.record(ev, res2)
+            db = connect(db_path, readonly=True)
+            s = summary(db, 24)
+            now = __import__("time").time()
+            from agentmirage.i18n import set_lang
+            set_lang("tr")
+            page = console.render(s, soc(db, 24, now), mode="observe", sites=["blog"], now=now)
+            set_lang("en")
+            self.assertIn("OBSERVE MODE", console.render(s, soc(db, 24, now), mode="observe", sites=[], now=now))
+            set_lang("tr")
+            self.assertNotIn("<script>alert", page)
+            self.assertNotIn("<img src=x", page)
+            self.assertIn("&lt;script&gt;", page)
+            self.assertIn("İZLEME MODU", page)
+            self.assertNotIn("<script", page)
+            self.assertEqual(s["levels"]["suspect"], 1)
+            json.dumps(s)  # the API serialises it
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+GOOGLEBOT = "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)"
+YANDEX = "Mozilla/5.0 (compatible; YandexBot/3.0; +http://yandex.com/bots)"
+
+
+class BotsBlocked(ProxyTests):
+    mode = "block"
+    bots = "block"
+
+    async def test_declared_bots_are_refused_on_that_site_only(self):
+        for ua in ("curl/8.18.0", "python-requests/2.32.5", "Mozilla/5.0 (compatible; MJ12bot/v1.4.8)", ""):
+            r = await self.req("/", host="cat.test", ip="198.51.100.20", ua=ua)
+            self.assertEqual(r.status, 403, ua)
+        self.assertEqual(self.level("198.51.100.20"), "block")
+        r = await self.req("/", host="blog.test", ip="198.51.100.21", ua="curl/8.18.0")   # bots: allow
+        self.assertEqual(r.status, 200)
+
+    async def test_verified_crawlers_pass_and_copies_do_not(self):
+        r = await self.req("/", host="cat.test", ip="66.249.66.1", ua=GOOGLEBOT)
+        self.assertEqual(r.status, 200)
+        self.assertNotIn("TODO(ops)", await r.text())    # crawlers get no trap comment
+        r = await self.req("/", host="cat.test", ip="5.255.253.1", ua=YANDEX)
+        self.assertEqual(r.status, 200)
+        r = await self.req("/", host="cat.test", ip="203.0.113.50", ua=GOOGLEBOT)   # not Google's address
+        self.assertEqual(r.status, 403)
+        r = await self.req("/", host="cat.test", ip="203.0.113.51", ua=YANDEX)      # not confirmed by rDNS
+        self.assertEqual(r.status, 403)
+        self.assertIsNone(self.level("66.249.66.1"))       # never scored
+
+    async def test_link_previews_and_browsers_pass(self):
+        r = await self.req("/", host="cat.test", ip="149.154.161.1", ua="TelegramBot (like TwitterBot)")
+        self.assertEqual(r.status, 200)
+        r = await self.req("/", host="cat.test", ip="198.51.100.30")
+        self.assertEqual(r.status, 200)
+
+    async def test_home_address_is_never_refused(self):
+        r = await self.req("/", host="cat.test", ip="10.8.0.5", ua="curl/8.18.0")
+        self.assertEqual(r.status, 200)
+
+
+class BotsObserved(ProxyTests):
+    bots = "block"
+
+    async def test_observe_mode_records_the_bot_and_serves_it(self):
+        r = await self.req("/", host="cat.test", ip="198.51.100.40", ua="curl/8.18.0")
+        self.assertEqual(r.status, 200)
+        db = sqlite3.connect(self.db)
+        category, level = db.execute("SELECT category, max_level FROM clients WHERE ip = ?",
+                                     ("198.51.100.40",)).fetchone()
+        self.assertEqual((category, level), ("bot", "block"))
+
+    async def test_a_fast_declared_crawler_is_labelled_bot_not_ai_agent(self):
+        mj12 = "Mozilla/5.0 (compatible; MJ12bot/v1.4.8; http://mj12bot.com/)"
+        for i in range(70):   # many old links at once: not_found_spray and path_spray for anyone else
+            await self.req(f"/old/page{i}", host="cat.test", ip="198.51.100.41", ua=mj12)
+        db = sqlite3.connect(self.db)
+        self.assertEqual(db.execute("SELECT category FROM clients WHERE ip = ?", ("198.51.100.41",)).fetchone()[0],
+                         "bot")
+        scored = {r for (row,) in db.execute("SELECT scored FROM events WHERE ip = ?", ("198.51.100.41",))
+                  for r in json.loads(row)}
+        self.assertEqual(scored, {"bot.declared"})
+        for i in range(70):   # the same crawl from a browser user agent does trip them
+            await self.req(f"/old/page{i}", host="cat.test", ip="198.51.100.42")
+        self.assertEqual(db.execute("SELECT category FROM clients WHERE ip = ?", ("198.51.100.42",)).fetchone()[0],
+                         "scanner")
+
+
+class SettingsFromTheConsole(ProxyTests):
+    def write(self, **data):
+        sensor = self.app[proxy.SENSOR]
+        path = Path(self.db).parent / "settings.json"
+        path.write_text(json.dumps(data))
+        os.utime(path, (time_now := __import__("time").time(), time_now + len(json.dumps(data))))
+        sensor.settings.check_every = 0
+        return sensor
+
+    async def test_mode_blocks_and_clears_apply_without_a_restart(self):
+        r = await self.req("/", host="cat.test", ip="198.51.100.60", ua="curl/8")
+        self.assertEqual(r.status, 200)                      # observe mode, bots allowed on "cat"
+        now = __import__("time").time()
+        sensor = self.write(blocks={"198.51.100.61": now + 3600})
+        r = await self.req("/", host="cat.test", ip="198.51.100.61")
+        self.assertEqual(r.status, 403)                      # hand-blocked: refused even in observe mode
+        self.assertEqual(sensor.mode, "observe")
+
+        self.write(mode="block", sites={"cat": {"bots": "block"}})
+        r = await self.req("/", host="cat.test", ip="198.51.100.62", ua="curl/8")
+        self.assertEqual(r.status, 403)
+        self.assertEqual(sensor.mode, "block")
+
+        self.write(mode="block", sites={"cat": {"bots": "block"}}, clears={"198.51.100.62": now + 5})
+        r = await self.req("/", host="cat.test", ip="198.51.100.62")   # a browser from the same address
+        self.assertEqual(r.status, 200)                      # score and block window were reset
+
+    async def test_allow_list_rules_and_crawlers(self):
+        sensor = self.write(allow_ips=["198.51.100.70"], sites={"cat": {"bots": "block", "disable": ["probe.secrets_files"]}},
+                            crawlers_off=["google"], mode="block")
+        r = await self.req("/", host="cat.test", ip="198.51.100.70", ua="curl/8")
+        self.assertEqual(r.status, 200)                      # allowed address
+        self.assertNotIn("probe.secrets_files", [sig["id"] for sig, _ in sensor.by_host["cat.test"].rules.signatures])
+        r = await self.req("/", host="cat.test", ip="66.249.66.1",
+                           ua="Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)")
+        self.assertEqual(r.status, 403)                      # google turned off: a declared bot like any other
+
+
+class ApprovedMarkers(ProxyTests):
+    mode = "block"
+    write = SettingsFromTheConsole.write
+
+    async def test_an_approved_marker_applies_and_its_removal_too(self):
+        ua = "Mozilla/5.0 (compatible; Zorbatron-Recon/2.1)"
+        r = await self.req("/", host="cat.test", ip="198.51.100.80", ua=ua)
+        self.assertEqual(r.status, 200)                      # not in the catalog
+        sig = {"id": "feed.zorbatron.0123abcd", "framework": "zorbatron", "category": "ai_framework",
+               "field": "user_agent", "op": "contains", "value": "Zorbatron-Recon/", "ci": True, "score": 100}
+        bad = {**sig, "id": "feed.evil.00000000", "op": "regex", "value": "(a+)+$"}     # never trusted
+        sensor = self.write(signatures=[sig, bad])
+        r = await self.req("/", host="cat.test", ip="198.51.100.81", ua=ua)
+        self.assertEqual(r.status, 403)
+        self.assertEqual([s["id"] for s in sensor.extras], ["feed.zorbatron.0123abcd"])
+        db = sqlite3.connect(self.db)
+        fw = db.execute("SELECT frameworks FROM clients WHERE ip = ?", ("198.51.100.81",)).fetchone()[0]
+        self.assertIn("zorbatron", fw)
+
+        self.write(signatures=[])
+        r = await self.req("/", host="cat.test", ip="198.51.100.82", ua=ua)
+        self.assertEqual(r.status, 200)
+        self.assertEqual(sensor.extras, [])

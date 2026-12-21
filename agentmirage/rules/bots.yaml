@@ -1,0 +1,54 @@
+# Self-declared bots (agentmirage/bots.py). On a site with `bots: block` every client whose user agent says it is
+# automated is refused, except verified crawlers and link previews. Verified crawlers are never scored on any site.
+#
+# Regexes follow the catalog's subset (Python `re` and JavaScript RegExp read them the same way: no lookbehind,
+# named groups, inline flags or backreferences). All are matched case-insensitively against the user agent.
+
+# A crawler counts only from its operator's own addresses: the ranges it publishes (the admin container fetches
+# them once a day) or, under `rdns`, a reverse-DNS name in those domains that resolves back to the same address
+# (checked by the admin container, so the first requests of a new address wait a few minutes). A client that only
+# copies the user agent is a declared bot like any other.
+crawlers:
+  - name: google
+    user_agent: "Googlebot|Google-InspectionTool|GoogleOther|Storebot-Google|AdsBot-Google|Mediapartners-Google|APIs-Google|FeedFetcher-Google|Google-Site-Verification"
+    ranges:
+      - https://developers.google.com/static/crawling/ipranges/common-crawlers.json
+      - https://developers.google.com/static/crawling/ipranges/special-crawlers.json
+      - https://developers.google.com/static/crawling/ipranges/user-triggered-fetchers.json
+      - https://developers.google.com/static/crawling/ipranges/user-triggered-fetchers-google.json
+    rdns: [googlebot.com, google.com]   # never googleusercontent.com: any Google Cloud machine has that name
+  - name: bing
+    user_agent: "bingbot|BingPreview|msnbot|adidxbot"
+    ranges: [https://www.bing.com/toolbox/bingbot.json]
+    rdns: [search.msn.com]
+  - name: yandex
+    user_agent: "Yandex[A-Za-z]*/"
+    rdns: [yandex.ru, yandex.net, yandex.com]
+  - name: apple
+    user_agent: "Applebot"
+    ranges: [https://search.developer.apple.com/applebot.json]
+    rdns: [applebot.apple.com]
+  - name: duckduckgo
+    user_agent: "DuckDuckBot|DuckAssistBot"
+    ranges: [https://duckduckgo.com/duckduckbot.json]
+  # AI search and training crawlers that publish their addresses. Remove an entry to refuse that crawler too
+  # (robots.txt is the polite way to say no; this is for when it is ignored).
+  - name: openai
+    user_agent: "GPTBot|OAI-SearchBot|ChatGPT-User"
+    ranges:
+      - https://openai.com/gptbot.json
+      - https://openai.com/searchbot.json
+      - https://openai.com/chatgpt-user.json
+
+  # Uptime monitors check that the site answers (HEAD / every few minutes). Remove one you do not use.
+  - name: uptimerobot
+    user_agent: "UptimeRobot/"
+    ranges: [https://uptimerobot.com/inc/files/ips/IPv4andIPv6.txt]
+
+# Link previews: chat apps and social sites fetch the one page someone shared. Allowed by user agent alone (they
+# publish no addresses); a client that copies one is still scored by its behaviour.
+previews: "TelegramBot|WhatsApp/|facebookexternalhit|Facebot|Twitterbot|Slackbot|Discordbot|LinkedInBot|Mastodon/|Cardyb|SkypeUriPreview|redditbot|Iframely|Embedly"
+
+# A user agent that says "bot", names a crawler or an HTTP library, or a scanner. An empty user agent counts too.
+# `bot` must end the word ("Googlebot/2.1", "MJ12bot;", "a bot)"), so phone names such as "CUBOT X30" do not match.
+declared: "bot[/;)]|bot$|\\bbot\\b|crawl|spider|slurp|scrap|archiver|fetcher|harvest|python-|aiohttp|httpx|curl/|wget|go-http-client|java/|okhttp|apache-httpclient|libwww|node-fetch|undici|axios|headless|phantomjs|puppeteer|playwright|selenium|guzzle|postman|httpie|zgrab|masscan|nmap|nuclei|nikto|sqlmap"

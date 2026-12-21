@@ -1,0 +1,18 @@
+// agentmirage-gateway in front of an origin that already sits behind Cloudflare
+// (for example via a Cloudflare Tunnel). Copy to wrangler.gateway.jsonc, set the
+// route and site, then:  npx wrangler secret put AGENTMIRAGE_TRAP_SEED -c wrangler.gateway.jsonc
+{
+  "name": "agentmirage-gateway-example",
+  "main": "src/gateway.js",
+  "compatibility_date": "2026-11-01",
+  "workers_dev": false,
+  "routes": [{ "pattern": "example.com/*", "zone_name": "example.com" }],
+  "services": [{ "binding": "AGENTMIRAGE", "service": "agentmirage-core", "entrypoint": "AgentMirageCore" }],
+  "vars": {
+    "AGENTMIRAGE_SITE": "example.com",
+    "AGENTMIRAGE_MODE": "observe",
+    "AGENTMIRAGE_ALLOW_IPS": "",
+    "AGENTMIRAGE_DISABLE": ""
+  },
+  "observability": { "enabled": false }
+}

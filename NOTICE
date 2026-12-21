@@ -1,0 +1,9 @@
+AgentMirage
+Copyright 2026 The AgentMirage contributors
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+The detection strings in agentmirage/rules/catalog.yaml were written for this
+project from public security research; each rule names its sources (Elastic
+Security Labs, andpalmier, PenTestIT, Abstract Security, and the scanners' own
+defaults). No third-party rule file is included.

@@ -1,0 +1,36 @@
+# Where the feed watcher (agentmirage/feeds.py) looks for new AI attack framework markers.
+#
+# Nothing found here is applied on its own. Every finding becomes a proposal on the console's
+# Proposals page; only an approval there turns it into a rule (stored in settings.json).
+#
+# ua_lists   published User-Agent indicator lists, fetched once a day.
+#            format aad_csv: match,value,type,confidence,framework,actor,source,... (Splunk lookup)
+#            format lines:   one User-Agent per line, `#` comments
+# repos      framework repositories. The first run only notes the newest commit; later runs read
+#            the added lines of new commits (GitHub compare API) for User-Agent strings.
+# discover   GitHub repository searches. A repository above `min_stars` that is not watched yet
+#            is shown as a candidate; "watch" on the console adds it to the repos list.
+
+ua_lists:
+  - name: threatdefence
+    home: https://github.com/ThreatDefence/agentic-attack-detections
+    url: https://raw.githubusercontent.com/ThreatDefence/agentic-attack-detections/HEAD/deploy/splunk/TA-agentic-attack-detections/lookups/aad_ioc_user_agent.csv
+    format: aad_csv
+
+repos:
+  - {repo: 0x4m4/hexstrike-ai, framework: hexstrike}
+  - {repo: vxcontrol/pentagi, framework: pentagi}
+  - {repo: BaaRai/ARTEX, framework: artex}
+  - {repo: usestrix/strix, framework: strix}
+  - {repo: KeygraphHQ/shannon, framework: shannon}
+  - {repo: GreyDGL/PentestGPT, framework: pentestgpt}
+  - {repo: Armur-Ai/Pentest-Swarm-AI, framework: pentestswarm}
+  - {repo: agent0ai/agent-zero, framework: agent_zero}
+
+discover:
+  min_stars: 300
+  per_run: 10
+  queries:
+    - autonomous pentest agent
+    - AI penetration testing agent
+    - LLM red team agent offensive

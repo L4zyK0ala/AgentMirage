@@ -1,0 +1,243 @@
+import json
+import re
+import tempfile
+import textwrap
+import time
+import unittest
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+from aiohttp.test_utils import AioHTTPTestCase
+
+from agentmirage import admin, settings
+from agentmirage.store import connect
+
+HOST = "192.0.2.10:8140"
+
+
+class Console(AioHTTPTestCase):
+    async def get_application(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        d = Path(self.tmp.name)
+        self.db = str(d / "am.sqlite3")
+        db = connect(self.db)
+        now = int(time.time())
+        db.execute("INSERT INTO events (ts, site, ip, method, path, status, ua, country, hits, scored, points, level, "
+                   "category, frameworks) VALUES (?, 'cat', '198.51.100.7', 'GET', ?, 404, '<b>ua</b>', 'TR', "
+                   "'[\"probe.admin_panels\"]', '[\"probe.admin_panels\"]', 10, 'none', 'scanner', '[]')",
+                   (now - 60, "/<script>alert(1)</script>"))
+        db.execute("INSERT INTO clients (ip, first_seen, last_seen, sites, points, max_level, category, frameworks, "
+                   "last_ua, country) VALUES ('198.51.100.7', ?, ?, 'cat', 70, 'suspect', 'scanner', '[]', 'curl/8', 'TR')",
+                   (now - 60, now - 60))
+        db.commit()
+        db.close()
+        self.settings = d / settings.FILE_NAME
+        cfg = d / "am.yaml"
+        cfg.write_text(textwrap.dedent("""\
+            mode: observe
+            allow_ips: [10.8.0.0/24]
+            sites:
+              cat: {hosts: [cat.test], upstream: "http://127.0.0.1:1", bots: block}
+              api: {hosts: [api.test], upstream: "http://127.0.0.1:2"}
+            """))
+        return admin.make_app(self.db, "observe", str(cfg), background=False)
+
+    async def asyncTearDown(self):
+        await super().asyncTearDown()
+        self.tmp.cleanup()
+
+    async def get(self, path, host=HOST):
+        return await self.client.get(path, headers={"Host": host})
+
+    async def token(self):
+        page = await (await self.get("/settings")).text()
+        return re.search(r'name="token" value="([^"]+)"', page).group(1)
+
+    async def post(self, data, origin=f"http://{HOST}", site="same-origin"):
+        headers = {"Host": HOST}
+        if origin:
+            headers["Origin"] = origin
+        if site:
+            headers["Sec-Fetch-Site"] = site
+        return await self.client.post("/action", data=data, headers=headers, allow_redirects=False)
+
+    def stored(self):
+        return json.loads(self.settings.read_text())
+
+    async def test_every_page_renders(self):
+        for path in ("/", "/events", "/clients", "/client?ip=198.51.100.7", "/client?ip=203.0.113.1", "/rules",
+                     "/bots", "/settings", "/events?rule=probe.admin_panels&country=TR&page=2"):
+            r = await self.get(path)
+            self.assertEqual(r.status, 200, path)
+            self.assertIn("form-action 'self'", r.headers["Content-Security-Policy"])
+            # no-referrer makes browsers send "Origin: null" with form POSTs, which the change guard refuses
+            self.assertEqual(r.headers["Referrer-Policy"], "same-origin", path)
+        r = await self.get("/client?ip=not-an-ip")
+        self.assertEqual(r.status, 200)   # redirected to the client list
+        self.assertIn("/clients", str(r.url))
+
+    async def test_visitor_values_are_escaped(self):
+        page = await (await self.get("/events")).text()
+        self.assertNotIn("<script>alert(1)</script>", page)
+        self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;", page)
+        self.assertNotIn("<b>ua</b>", page)
+
+    async def test_other_host_names_are_refused(self):
+        self.assertEqual((await self.get("/", host="evil.example:8140")).status, 421)
+        self.assertEqual((await self.get("/", host="localhost:8140")).status, 200)
+        self.assertEqual((await self.get("/healthz", host="anything")).status, 200)
+
+    async def test_changes_must_come_from_the_console_page(self):
+        token = await self.token()
+        data = {"do": "mode", "value": "block", "token": token, "back": "/settings"}
+        self.assertEqual((await self.post(data, origin=None)).status, 403)
+        self.assertEqual((await self.post(data, origin="http://evil.example")).status, 403)
+        self.assertEqual((await self.post(data, site="cross-site")).status, 403)
+        self.assertEqual((await self.post({**data, "token": "x"})).status, 403)
+        self.assertFalse(self.settings.exists())
+        r = await self.post(data)
+        self.assertEqual(r.status, 303)
+        self.assertEqual(self.stored()["mode"], "block")
+        self.assertEqual(self.stored()["history"][0]["action"], "mode")
+        self.assertIn("msg=", r.headers["Location"])
+
+    async def test_the_log_says_what_became_of_a_request(self):
+        db = connect(self.db)
+        for path, status, hits in (("/r1", 403, ["bot.declared"]), ("/p1", 200, ["recon.api_spec"]),
+                                   ("/.env", 200, ["probe.secrets_files", "deception.decoy_env"])):
+            db.execute("INSERT INTO events (ts, site, ip, method, path, status, ua, country, hits, scored, points, level, "
+                       "category, frameworks) VALUES (?, 'cat', '198.51.100.9', 'GET', ?, ?, 'x', 'TR', ?, '[]', 10, 'none', "
+                       "'scanner', '[]')", (int(time.time()) - 30, path, status, json.dumps(hits)))
+        db.commit()
+        db.close()
+        page = await (await self.get("/events")).text()
+        for path, cls in (("/r1", "refused"), ("/p1", "passed"), ("/.env", "trap"), ("alert(1)", "passed")):
+            row = next(r for r in page.split("<tr>") if path in r and "class='res" in r)
+            self.assertIn(f"class='res {cls}'", row, path)
+        self.assertNotIn("<script>alert(1)", page)
+        for result, want in (("refused", {"/r1"}), ("trap", {"/.env"}), ("passed", {"/p1"})):
+            page = await (await self.get(f"/events?result={result}")).text()
+            self.assertEqual({p for p in ("/r1", "/p1", "/.env") if f"</span> {p}</div>" in page}, want)
+        self.assertEqual((await self.get("/events?result=x%27")).status, 200)
+        self.assertEqual((await self.get("/client?ip=198.51.100.7")).status, 200)
+
+    async def test_actions(self):
+        token = await self.token()
+
+        async def do(**data):
+            r = await self.post({"token": token, "back": "/settings", **data})
+            self.assertEqual(r.status, 303)
+            return parse_qs(urlparse(r.headers["Location"]).query)["msg"][0]
+
+        await do(do="allow_add", value="203.0.113.0/24")
+        await do(do="block", value="198.51.100.7", hours="24")
+        await do(do="clear", value="198.51.100.7")
+        await do(do="site_bots", site="api", value="on")
+        await do(do="site_bots", site="cat", value="hostile")
+        await do(do="rule", site="cat", rule="probe.admin_panels", value="off")
+        await do(do="crawler", name="openai", value="off")
+        await do(do="previews", value="off")
+        s = self.stored()
+        self.assertEqual(s["allow_ips"], ["203.0.113.0/24"])
+        self.assertGreater(s["blocks"]["198.51.100.7"], time.time() + 86000)
+        self.assertIn("198.51.100.7", s["clears"])
+        self.assertEqual((s["sites"]["api"]["bots"], s["sites"]["cat"]["bots"]), ("block", "hostile"))
+        self.assertEqual(s["sites"]["cat"]["disable"], ["probe.admin_panels"])
+        self.assertEqual((s["crawlers_off"], s["previews"]), (["openai"], False))
+        self.assertEqual(len(s["history"]), 8)
+
+        for bad in ({"do": "block", "value": "nope"}, {"do": "allow_add", "value": "10.8.0.0/24"},
+                    {"do": "rule", "site": "cat", "rule": "made.up", "value": "off"},
+                    {"do": "site_bots", "site": "zzz", "value": "on"}, {"do": "site_bots", "site": "cat", "value": "x"}, {"do": "mode", "value": "panic"},
+                    {"do": "unknown"}):
+            self.assertTrue((await do(**bad)).startswith("!"), bad)
+        self.assertEqual(len(self.stored()["history"]), 8)   # nothing changed
+
+        await do(do="unblock", value="198.51.100.7")
+        await do(do="allow_remove", value="203.0.113.0/24")
+        s = self.stored()
+        self.assertEqual((s["blocks"], s["allow_ips"]), ({}, []))
+
+    async def test_back_stays_on_this_console(self):
+        token = await self.token()
+        for back in ("//evil.example/x", "https://evil.example/", "/\\evil.example"):
+            r = await self.post({"do": "previews", "value": "on", "token": token, "back": back})
+            self.assertTrue(r.headers["Location"].startswith("/?msg="), back)
+
+
+class Effective(unittest.TestCase):
+    def test_settings_win_over_the_config(self):
+        config = {"allow_ips": ["10.0.0.0/8"], "sites": {"a": {"hosts": ["a"], "bots": "block", "disable": ["x"]},
+                                                         "b": {"hosts": ["b"]}}}
+        s = settings.Settings(mode="block", allow_ips=["1.2.3.4"], sites={"b": {"bots": "block", "disable": []}})
+        e = settings.effective("observe", config, s)
+        self.assertEqual(e["mode"], "block")
+        self.assertEqual(e["sites"]["a"], {"hosts": ["a"], "bots": "block", "base_bots": "block", "disable": ["x"]})
+        self.assertEqual(e["sites"]["b"]["bots"], "block")
+        self.assertEqual(settings.effective("observe", config, settings.Settings())["mode"], "observe")
+        self.assertEqual(settings.network(" 203.0.113.7/32 "), "203.0.113.7")
+        with self.assertRaises(ValueError):
+            settings.network("x")
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class ProposalsPage(Console):
+    async def test_proposals_render_escaped_and_approve_writes_settings(self):
+        from agentmirage import feeds
+        path = Path(self.db).parent / feeds.FILE_NAME
+        feeds.save(path, {**feeds.load(path), "last_run": time.time() - 60, "proposals": [
+            {"id": "feed.zorb.0123abcd", "value": "Zorb<script>/", "raw": "Zorb<script>/1", "framework": "zorb",
+             "source": "td (Lab <b>)", "url": "javascript:alert(1)", "confidence": "high", "first_seen": 1,
+             "status": "pending", "reason": ""},
+            {"id": "feed.zorb.11111111", "value": "cyber", "raw": "cyber", "framework": "zorb", "source": "td",
+             "url": "https://example.test/", "confidence": "high", "first_seen": 1, "status": "filtered",
+             "reason": "no distinctive word"}],
+            "candidates": [{"repo": "new/redbot", "stars": 500, "description": "<i>d</i>", "status": "new",
+                            "first_seen": 1, "pushed": "2026-12-01"}]})
+        page = await (await self.get("/proposals")).text()
+        self.assertIn("Zorb&lt;script&gt;/", page)
+        self.assertNotIn("<script>", page)
+        self.assertNotIn('href="javascript:', page)
+        self.assertIn("https://github.com/new/redbot", page)
+        self.assertIn("no distinctive word", page)
+        r = await self.post({"do": "feed_approve", "id": "feed.zorb.0123abcd", "value": "100", "token": await self.token(),
+                             "back": "/proposals"})
+        self.assertEqual(r.status, 303)
+        sigs = self.stored()["signatures"]
+        self.assertEqual([(x["id"], x["score"]) for x in sigs], [("feed.zorb.0123abcd", 100)])
+        self.assertEqual(feeds.load(path)["proposals"][0]["status"], "approved")
+        r = await self.post({"do": "feed_approve", "id": "feed.zorb.11111111", "value": "100", "token": await self.token(),
+                             "back": "/proposals"})
+        self.assertIn("msg=!Only", r.headers["Location"])                 # a filtered finding can not be approved
+        r = await self.post({"do": "feed_watch", "id": "new/redbot", "token": "wrong", "back": "/proposals"})
+        self.assertEqual(r.status, 403)
+
+    async def test_caught_requests_are_shown_and_filterable(self):
+        from agentmirage import feeds
+        path = Path(self.db).parent / feeds.FILE_NAME
+        feeds.save(path, {**feeds.load(path), "proposals": [
+            {"id": "feed.zorb.0123abcd", "value": "ZorbScan/", "framework": "zorb", "source": "td",
+             "url": "https://example.test/", "confidence": "high", "first_seen": 1, "status": "approved", "score": 100},
+            {"id": "feed.zorb.22222222", "value": "zorb-helper", "framework": "zorb", "source": "td",
+             "url": "https://example.test/", "confidence": "medium", "first_seen": 1, "status": "pending"}]})
+        db = connect(self.db)
+        now = int(time.time())
+        for i, ip in enumerate(["203.0.113.5", "203.0.113.5", "203.0.113.6"]):
+            db.execute("INSERT INTO events (ts, site, ip, method, path, status, ua, country, hits, scored, points, "
+                       "level, category, frameworks) VALUES (?, 'cat', ?, 'GET', '/x', 403, 'ZorbScan/2 zorb-helper', "
+                       "'NL', '[\"feed.zorb.0123abcd\"]', '[\"feed.zorb.0123abcd\"]', 100, 'block', "
+                       "'ai_framework', '[]')", (now - 30 - i, ip))
+        db.commit()
+        db.close()
+        page = await (await self.get("/proposals")).text()
+        self.assertIn("203.0.113.6", page)                                  # the caught request itself
+        self.assertIn("/events?rule=feed.zorb.0123abcd", page)              # per-marker link
+        self.assertIn("class='scroll box'", page)                           # tables scroll inside their panel
+        self.assertRegex(page, r'Yakalanan istek</div><div class="v">3<|Caught requests</div><div class="v">3<')
+        self.assertRegex(page, r"<td class='num'>2</td><td>")               # seen: 2 clients carry zorb-helper
+        ev = await (await self.get("/events?rule=feed.*")).text()
+        self.assertEqual(ev.count(">203.0.113.5<"), 2)
+        self.assertNotIn("198.51.100.7</a>", ev)                            # the probe event is not a feed hit

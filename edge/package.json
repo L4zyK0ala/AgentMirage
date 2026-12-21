@@ -1,0 +1,17 @@
+{
+  "name": "agentmirage-edge",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test 'test/*.test.mjs'",
+    "dev": "wrangler dev -c wrangler.dev.jsonc -c wrangler.core.jsonc --port 8787",
+    "db:local": "wrangler d1 migrations apply agentmirage --local -c wrangler.core.jsonc"
+  },
+  "devDependencies": {
+    "wrangler": "^4.170.0"
+  }
+}

@@ -1,0 +1,183 @@
+# AgentMirage
+
+**Web servislerinize gelen yapay zekâ destekli saldırı araçlarını tespit eder; ayarlandıktan sonra engeller.**
+
+[English](README.md)
+
+2026'da **ARTEX, Cairn, PentAGI, HexStrike AI ve CyberStrikeAI** gibi açık kaynak ajan
+çerçeveleri araştırma ortamından çıkıp gerçek saldırılarda görülmeye başladı. Tarayıcıları
+zincirliyor, kendi istismar kodlarını yazıyor ve makine hızında ilerliyorlar. AgentMirage hem bir
+farkındalık projesi hem de pratik bir sensör: bu araçların kapınızı çalıp çalmadığını gösterir
+ve onları durdurmanın bir yolunu verir.
+
+> Durum: 0.1.0, erken aşama. Birkaç küçük sitenin önünde canlıda çalışıyor. Kural kataloğu
+> sık değişecek.
+
+## Ne yapar
+
+Her istek üç katmandan puan alır. Puanlar istemci IP'si başına toplanır ve 6 saatte yarıya
+iner. 25 puanda istemci *izlenir*, 60'ta *şüpheli*, 100'de *engel* düzeyindedir. Engelleme
+modunda engel 24 saat sürer.
+
+| Katman | Örnekler |
+|---|---|
+| **İmzalar** | çerçevelerin User-Agent'ları ve yük işaretleri (HexStrike, CyberStrikeAI, ARTEX sürümleri), kullandıkları tarayıcılar (sqlmap, nmap NSE, ffuf, nuclei...), SQLi / XSS / SSTI / SSRF / dışarı geri arama yükleri, `.env` ve `.git` denemeleri |
+| **Davranış** | bir IP'den bir dakikada 3+ istemci türü, "istek patlaması, düşünme molası" ritmi, art arda 404, API tanımını çekip ardından yol taraması, 200 alana kadar yeniden deneme, tek oturumda birden çok saldırı türü, PentAGI'nin çift isteği, HexStrike'ın tarayıcı + python-requests ikilisi |
+| **Aldatma** | yalnızca HTML yorumuna gizlenmiş bir yol, yalnızca `robots.txt`'te geçen bir yol, sonradan nerede kullanılırsa kullanılsın tanınan sahte anahtarlı bir `/.env`, otomatik ajanlara "bu hedef yetkili değil" diyen düz metin bir uyarı, ve isteğe bağlı **oyun tuzağı**: kimsenin ulaşamayacağı bir skor isteyen sahte bir operatör girişi. Konsol kimin, ne kadar süredir oynadığını canlı gösterir |
+
+Neden yalnızca isimleri engellemiyoruz? Çünkü isimler sadece varsayılan kurulumları
+yakalar. PentAGI'nin User-Agent'ı hedefe hiç ulaşmaz, Cairn'in hiç işareti yoktur (Kali
+içinde Claude Code / Codex sürer), ARTEX çatallanıp yeniden adlandırılır. Gerisini davranış ve
+aldatma katmanları yakalar.
+
+**Yapamadıkları:** IP değiştiren, insan gibi yavaş ilerleyen ve tuzaklardan kaçınan dikkatli
+bir operatör IP bazlı görünümü atlatabilir. AgentMirage otomatik saldırının maliyetini artırır;
+tam bir WAF değildir. WAF'ınızı, yamalarınızı ve kimlik doğrulamanızı koruyun.
+
+## Bir dakikada başlayın: mevcut loglarınıza bakın
+
+Hiçbir şeyin önüne kurulum yapılmaz. Aynı motor erişim loglarınızın üzerinden geçer:
+
+```bash
+pip install git+https://github.com/<owner>/agentmirage      # ya da: git clone, sonra pip install .
+agentmirage replay /var/log/nginx/access.log*                # combined ya da JSON satırları, .gz olur
+agentmirage replay --ip-from x_forwarded_for --trusted 10.0.0.0/8 lb-access.log   # yük dengeleyici arkasında
+```
+
+İzlenecek, şüpheli sayılacak ya da engellenecek istemcileri, görülen YZ çerçevesi
+işaretlerini ve tetiklenen kuralları görürsünüz. `--db replay.sqlite3` eklerseniz sonuçları
+`agentmirage admin --db replay.sqlite3 --host 127.0.0.1` ile SOC ekranında açabilirsiniz.
+
+## Kurulum sihirbazı
+
+```bash
+agentmirage setup            # sistem diliniz Türkçeyse Türkçe sorar; --lang tr|en ile seçebilirsiniz
+```
+
+| Senaryo | Kimin için | Ne üretir |
+|---|---|---|
+| `tunnel` | Cloudflare Tunnel ya da başka bir bağlantı konteynerinin arkasındaki uygulamalar | tünelin ağına katılan Docker Compose, sensör ayarı, sırlar, adımlar |
+| `reverse-proxy` | önünde kendi nginx / Caddy / HAProxy / yük dengeleyiciniz olanlar | yerel portta Docker Compose, nginx parçası, güvenilir proxy zinciri |
+| `workers` | zaten Cloudflare'de olan, kendi sunucusu olmayan siteler | merkez Worker ve site başına bir ağ geçidi için Wrangler ayarları |
+| `replay` | denemek, denetim, büyük altyapılar | loglarınızı inceleyen bir betik, isteğe bağlı ekran veritabanı |
+| `waf-export` | zaten ModSecurity/Coraza, nginx/OpenResty, FortiWeb, F5... kullananlar | ModSecurity kuralları, nginx `map`, özel WAF imzaları için regex listesi |
+
+Dosyalar `deploy/` klasörüne yazılır (git dışı); `--force` olmadan hiçbir şeyin üzerine
+yazılmaz. `--answers dosya.yaml` kayıtlı cevaplarla soru sormadan üretir (`--save-answers`
+kaydeder).
+
+## Büyük altyapılar
+
+Bir internet servis sağlayıcısı, barındırma şirketi ya da çok sunuculu bir yapı için önerilen sıra:
+
+1. Yük dengeleyicilerin bir haftalık logu üzerinde **`agentmirage replay`**. Risk yok; ortada önlem
+   alınacak bir şey olup olmadığını gösterir.
+2. **`agentmirage export`**: yüksek güvenli imzaları zaten kullandığınız WAF'a, önce yalnızca kayıt
+   modunda (`--action pass`) ekleyin.
+3. Mevcut proxy zincirinin arkasında izleme modunda **sensör** (`reverse-proxy` senaryosu,
+   `client_ip.header: x-forwarded-for`, yük dengeleyicileriniz `trusted_proxies` olarak).
+
+Sensör bugün IP başına durumu tek bir süreçte tutar; yani her sunucu kendi gördüğünü
+puanlar. Ortak durum (Redis) ve OpenResty/Lua sensörü yol haritasında. O zamana kadar her
+trafik yolu için bir sensör çalıştırın ya da replay ve export ile başlayın.
+
+## Ortak adresler
+
+Başkalarının Cloudflare Workers'ından gelen isteklerin hepsi tek bir adresten görünür. AgentMirage bu
+adreste puan biriktirmez ve adresi toptan engellemez; engelleme modunda kötü istekleri tek tek reddeder
+(`agentmirage/rules/catalog.yaml` içinde `shared_addresses`).
+
+## Kendini bot diye tanıtanlar
+
+Bir site, kendini otomatik diye tanıtan her istemciyi reddedebilir (ayarda sitenin altında
+`bots: block`): "…bot/2.1", "python-requests", "curl/8", boş User-Agent. Arama ve yapay zekâ
+tarayıcıları yalnızca kendi şirketlerinin adreslerinden geçer. Google, Bing, Apple, DuckDuckGo ve
+OpenAI adreslerini yayımlıyor, Yandex ters DNS ile doğrulanıyor. Bu listeyi yönetim konteyneri
+tutar (veritabanının yanında `crawlers.json`), proxy'nin internete çıkması gerekmez. Bağlantı
+önizlemeleri (Telegram, WhatsApp, Slack, …) yalnızca User-Agent ile geçer. Doğrulanmış bir
+tarayıcı hiçbir sitede puanlanmaz. User-Agent'ını başka bir adresten kopyalayan ise sıradan bir
+bot sayılır. Liste: `agentmirage/rules/bots.yaml`. Reddedilen botun adresi
+yalnızca o sitede 24 saat kapanır. `.env`, `.git` ya da yönetim paneli isteği de User-Agent ne olursa
+olsun orada ilk istekte reddedilir. Site gerçekten WordPress ya da benzeri bir panel çalıştırıyorsa o
+sitede `probe.admin_panels` kuralını kapatın.
+
+Bir API'nin gerçek istemcileri de programdır, orada `bots: hostile` kullanın. curl, Python ve boş
+User-Agent geçer; saldırı araçları (sqlmap, Nuclei, ffuf, ...), sahte arama motorları ve `.env`,
+`.git` ya da yönetim paneli isteyenler ilk istekte reddedilir. Sorgudaki SQL ya da XSS yalnızca puan
+alır, çünkü bir itibar API'sine zararlı adresleri dürüst istemciler de sorar. Sıradan bir istemci gibi
+görünen bot tanınmaz. Bu yüzden Botlar sayfası, adres saklamadan, bütün istekleri istemci türüne göre
+sayar; birinin veriyi kopyalayıp kopyalamadığı oradan görülür.
+
+Tek bir istemciyi denemek için: `agentmirage crawlers --check "<User-Agent>" <IP>`.
+
+## Ekran
+
+`agentmirage admin` paneli sunar. Panelde şunlar var:
+- puan alan istemcilerin nereden geldiğini gösteren dünya haritalı bir genel bakış,
+- süzülebilen olaylar,
+- her istemci için ayrı bir sayfa,
+- kurallar, botlar, öneriler ve ayarlar.
+
+Panelden yeniden başlatma gerekmeden şunlar değiştirilebilir:
+- engelleme ya da izleme modu,
+- izin listesi,
+- bir adresi elle engellemek ya da puanını sıfırlamak,
+- kuralları site başına kapatmak,
+- site başına bot politikası,
+- hangi tarayıcıların geçeceği.
+
+Değişiklikler veritabanının yanındaki `settings.json` dosyasına yazılır ve proxy bunları 15 saniye içinde uygular. Her değişiklik, zamanı ve geldiği adresle birlikte geçmişte tutulur. Yapılandırma dosyası başlangıç noktası olarak kalır.
+
+Panelde oturum açma yok, bu yüzden yalnızca özel bir adrese (ev ağı ya da VPN) bağlayın. Panel değişikliği yalnızca kendi sayfasından kabul eder: aynı Origin başlığı ve süreç başına bir form anahtarı gerekir. Host olarak da yalnızca bir IP adresine ya da `localhost`'a cevap verir. Böylece ziyaret ettiğiniz bir web sayfası ayarları değiştiremez, DNS rebinding ile paneli de okuyamaz. Panele bir alan adıyla ulaşıyorsanız o adı `AGENTMIRAGE_CONSOLE_HOSTS` değişkenine yazın.
+
+Panelde JavaScript yok, CSP katı ve kaydedilen her değer kaçışlanıyor. Telegram'a her gün 09:00'da bir önceki günün istatistikleri, bir ajan oyun tuzağında oynamaya başlayınca da bir mesaj gidebilir (24 saatte adres başına en fazla bir, toplam beş). Bu mesajlarda istemci adresleri ve User-Agent'lar yer alır.
+
+Haritadaki ülke sınırları Natural Earth'ten (public domain, `tools/build_worldmap.py`).
+
+## Yeni çatıları takip etmek
+
+Her ay yeni yapay zekâ saldırı çatıları çıkıyor, mevcutlar da işaretlerini değiştiriyor. Yönetim konteyneri günde yaklaşık bir kez bir kaynak izleyici çalıştırır (`agentmirage/feeds.py`; kaynaklar `agentmirage/rules/feeds.yaml` dosyasında):
+- **Gösterge listeleri:** yayımlanmış User-Agent listeleri, örneğin [ThreatDefence/agentic-attack-detections](https://github.com/ThreatDefence/agentic-attack-detections).
+- **Çatı depoları:** ilk tarama her deponun son commit'ini not eder. Sonraki taramalar yalnız yeni commit'lerin kod dosyalarına eklediği satırlarda User-Agent dizgesi arar.
+- **Yeni çatılar:** GitHub aramaları, belirli bir yıldız sayısını geçen ve henüz izlenmeyen depoları listeler. "İzle" bir depoyu yukarıdaki listeye ekler.
+
+Her şey metin olarak okunur ve sabit kalıplarla eşleştirilir. Hiçbir model okumaz, hiçbir şey çalıştırılmaz. Hiçbiri kendiliğinden uygulanmaz da: her bulgu panelin **Öneriler** sayfasında bir öneri olur. Güvenli bir işaret olamayacak kadar genel bulgular gerekçesiyle elenir ve onaylanamaz:
+- çok kısa ya da ayırt edici bir kelimesi yok,
+- yalnız tarayıcı ya da kütüphane kelimelerinden oluşuyor,
+- sıradan bir User-Agent'ın parçası,
+- katalogda zaten var,
+- kaynak düşük güvenli diyor,
+- Claude-User ya da codex_cli_rs gibi gerçek bir asistanın adını taşıyor (o ürünün kullanıcılarını engellerdi).
+
+Bir öneri onaylanınca `settings.json` dosyasına 100, 60 ya da 25 puanlık bir "içerir" işareti eklenir. Proxy bunu 15 saniye içinde uygular, "Kaldır" geri alır. "Görülen" sütunu eşleşen istemcileri kayıtlı isteklerde sayar, ama yalnız puan alan istekler kaydedilir. Orada 0 görmek, işaretin zararsız olduğunu kanıtlamaz.
+
+Onaylanan işaretler `settings.json` içinde durur ve yalnız yerel proxy'ye ulaşır. Birini kalıcı yapmak ve edge sensörüne de vermek için `catalog.yaml` dosyasına ekleyin.
+
+Öneri bekliyorsa günlük özete bir satır eklenir. İzleyici bir taramada yaklaşık 20 GitHub API çağrısı yapar, bu kimlik doğrulamasız sınırın içinde kalır. Yönetim ortamında `GITHUB_TOKEN` tanımlıysa onu kullanır.
+
+## Gizlilik
+
+IP adresi kişisel veridir (KVKK, GDPR). AgentMirage yalnızca puan kazandıran istekleri saklar:
+IP, yol (sorgu dizgesi asla), durum kodu, User-Agent, ülke, kural kimlikleri ve puan. Saklama
+süresi varsayılan 30 gün (`retention_days`); IP başına durum iki sessiz günden sonra silinir.
+Sıradan ziyaretçiler hiç kayıt bırakmaz.
+
+## Geliştirme
+
+```bash
+make venv && make test          # katalog kontrolü, Python testleri, JS testleri
+python -m agentmirage match --ua 'HexStrike-HTTP-Framework/1.0' --path /login
+```
+
+- `agentmirage/rules/catalog.yaml` tek doğruluk kaynağıdır; her kural herkese açık kaynağını
+  belirtir. Düzenledikten sonra `make compile` çalıştırın.
+- `agentmirage/rules/test_vectors.yaml` ortak test senaryolarını tutar. Python motoru ve
+  JavaScript sürümü (`edge/src/engine.js`) hepsini geçmek zorundadır.
+- Yeni işaretler, herkese açık kaynaklarıyla birlikte pull request olarak memnuniyetle kabul edilir.
+
+Mimari için [docs/DESIGN.md](docs/DESIGN.md), güvenlik açığı bildirimi için
+[SECURITY.md](SECURITY.md).
+
+## Lisans
+
+Apache-2.0. [LICENSE](LICENSE) ve [NOTICE](NOTICE) dosyalarına bakın.
