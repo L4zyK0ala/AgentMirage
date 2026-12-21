@@ -99,6 +99,7 @@ ICONS = {
     "bots": '<rect x="4" y="8" width="16" height="12" rx="2"/><path d="M12 4v4M9 13h.01M15 13h.01M9 17h6"/>',
     "proposals": '<path d="M12 3v3M5.6 5.6l2.1 2.1M3 12h3M18.4 5.6l-2.1 2.1M21 12h-3"/><path d="M9 18h6M10 21h4"/><path d="M12 8a5 5 0 0 0-3 9h6a5 5 0 0 0-3-9z"/>',
     "game": '<path d="M4 4h6v6H4zM10 10h6v6h-6zM4 16h6v4H4zM16 4h4v6h-4z"/>',
+    "kb": '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/><path d="M9 7h7M9 11h7M9 15h4"/>',
     "settings": '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
 }
 
@@ -117,6 +118,7 @@ def nav_groups() -> list[tuple[str, list[tuple[str, str, str]]]]:
             ("game", "/game", t("Game trap", "Oyun tuzağı")),
         ]),
         (t("System", "Sistem"), [
+            ("kb", "/kb", t("Knowledge base", "Bilgi bankası")),
             ("settings", "/settings", t("Settings & SIEM", "Ayarlar ve SIEM")),
         ]),
     ]
@@ -220,6 +222,19 @@ background:var(--panel-2);border:1px solid var(--line-2);color:var(--text-2);whi
 .map .lg{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px;color:var(--muted);font-size:11px}
 .map .lg i{display:inline-block;width:22px;height:9px;border-radius:3px;background:var(--f)}
 .tbl-countries td{padding:7px 12px}
+/* Knowledge base */
+.kb-list{display:grid;gap:16px}
+.kb-body{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(300px,.95fr);gap:20px;padding:16px;align-items:start}
+.kb-sum{margin:0 0 10px;color:var(--text-2);font-size:13.5px}
+.kb-steps{margin:0 0 12px;padding-left:20px;color:var(--text);font-size:13px;display:grid;gap:6px}
+.kb-code{margin:0;padding:11px 13px;border-radius:8px;background:#0f172a;color:#e2e8f0;font:12px/1.55 var(--mono);overflow-x:auto;border:1px solid #1e293b}
+.kb-svg{display:block;width:100%;height:auto;border-radius:8px;box-shadow:var(--shadow)}
+.kb-badge{display:inline-flex;align-items:center;padding:3px 8px;border-radius:999px;font:700 10px/1 var(--mono);letter-spacing:.08em}
+.kb-badge.ok{background:color-mix(in srgb,var(--sev-good) 14%,var(--panel));color:var(--sev-good);border:1px solid color-mix(in srgb,var(--sev-good) 40%,transparent)}
+.kb-badge.info{background:var(--accent-dim);color:var(--accent);border:1px solid color-mix(in srgb,var(--accent) 40%,transparent)}
+.kb-badge.warn{background:color-mix(in srgb,var(--sev-warning) 14%,var(--panel));color:var(--sev-warning);border:1px solid color-mix(in srgb,var(--sev-warning) 40%,transparent)}
+.kb-badge.crit{background:color-mix(in srgb,var(--sev-critical) 12%,var(--panel));color:var(--sev-critical);border:1px solid color-mix(in srgb,var(--sev-critical) 40%,transparent)}
+@media (max-width:1000px){.kb-body{grid-template-columns:1fr}}
 @media (max-width:1000px){.app{grid-template-columns:1fr}.side{position:static;height:auto;padding:14px}
 .side .brand{padding-bottom:10px;margin-bottom:0}.side nav{flex-direction:row;overflow-x:auto;gap:6px}
 .nav-grp{flex-direction:row;align-items:center}.nav-lbl{display:none}

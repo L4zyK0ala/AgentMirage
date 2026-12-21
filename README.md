@@ -170,7 +170,8 @@ Check one client: `agentmirage crawlers --check "<User-Agent>" <IP>`.
 
 `agentmirage admin` serves the WAF console: an overview with a world map of where scored clients
 come from, a searchable event log with quick filters and one-click **CSV / JSONL export**, one page
-per client, rules, bots, proposals, the game trap and settings. It is also where you change things
+per client, rules, bots, proposals, the game trap, an in-console **Knowledge base (`/kb`)** with
+visual integration playbooks, and settings. It is also where you change things
 without a restart: block or observe mode, the allow list, blocking an address by hand or resetting
 its score, turning rules off per site, the bot policy per site, which crawlers pass, and **real-time
 Syslog / SIEM export**. Changes go to `settings.json` next to the database, the proxy applies them

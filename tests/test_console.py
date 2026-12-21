@@ -400,3 +400,13 @@ class LogSearchAndSyslogSettings(Console):
         r_wh_off = await self.post({"do": "webhook", "value": "off", "token": tok, "back": "/settings"})
         self.assertEqual(r_wh_off.status, 303)
         self.assertEqual(self.stored()["webhook"]["url"], "")
+
+        # Knowledge base renders all playbooks and category filters
+        kb = await (await self.get("/kb")).text()
+        self.assertIn("FortiGate", kb)
+        self.assertIn("Cloudflare WAF", kb)
+        self.assertIn("Wazuh", kb)
+        self.assertIn(f"http://{HOST}/feed/blocked-v4.txt", kb)
+        kb_fw = await (await self.get("/kb?cat=firewall")).text()
+        self.assertIn("FortiGate", kb_fw)
+        self.assertNotIn("Cloudflare WAF", kb_fw)

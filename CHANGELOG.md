@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+- Modern WAF console redesign with a new shield+mirage SVG logo, categorized dark-slate sidebar,
+  full-text log search (`q`), method/status filters, quick-filter chips, and CSV/JSONL export
+  (`/events/export.csv`, `/events/export.jsonl`).
+- Real-time Syslog / SIEM export (`agentmirage/syslog_out.py`: CEF, RFC 5424 and JSON over UDP/TCP)
+  and HMAC-SHA256 signed active-response webhooks (`agentmirage/webhook.py`: `ip.blocked` / `ip.unblocked`),
+  both configurable live from **Settings & SIEM** with built-in test buttons.
+- In-console **Knowledge base (`/kb`)** with SVG UI mockups, architecture diagram, and pre-filled
+  step-by-step playbooks; companion scripts and manifests under `contrib/` (Wazuh decoders/rules,
+  `nftables`, HAProxy Runtime API, Cloudflare IP List, AWS WAFv2 IPSet, Kubernetes NGINX Ingress & Envoy).
+- Blocklist feed enhancements: IPv4/IPv6-only endpoints (`/feed/blocked-v4.*`, `/feed/blocked-v6.*`),
+  `?category=` and `?source=` filters, and `ETag` / `304 Not Modified` support.
+- Proxy & edge hardening: chunked (`Transfer-Encoding: chunked`) POST/PUT/PATCH body inspection in both
+  engines, WebSocket pass-through, streaming static files (`web.FileResponse`), conditional
+  `Accept-Encoding: identity`, single-transaction SQLite writes (`record_and_save`), batched `replay --db`
+  commits, counter recovery on transient DB write errors, `store.close()` on cleanup, strengthened ReDoS
+  validator, configurable timezone (`AGENTMIRAGE_TZ`), optional console auth (`AGENTMIRAGE_ADMIN_TOKEN`),
+  and Docker `HEALTHCHECK`.
+- Edge sensor parity: cross-site honeytokens (`AGENTMIRAGE_SITES`), `AGENTMIRAGE_BOTS`, and
+  `AGENTMIRAGE_PAYLOADS=refuse` with `AGENTMIRAGE_PAYLOAD_EXEMPT`.
 - Detection, from the 2026-12-21 staging test and an OWASP review: `scanner.legacy_browser_ua` (dirb, w3af),
   `client.spoofed_browser` (a browser User-Agent without Accept-Language, refused on `bots: block` sites),
   more scanner names, payload rules for NoSQL injection, XXE, CRLF, PHP wrappers, prototype pollution,

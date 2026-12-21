@@ -26,7 +26,7 @@ from urllib.parse import urlencode
 
 from aiohttp import web
 
-from . import blocklist, bots, catalog, env, feeds, game_page, notify, pages, settings, store, syslog_out, webhook
+from . import blocklist, bots, catalog, env, feeds, game_page, kb_page, notify, pages, settings, store, syslog_out, webhook
 from .engine import Rules
 from .i18n import t
 from .store import connect, soc, summary
@@ -326,6 +326,14 @@ def make_app(db_path: str, mode: str, config_path: str | None = None, background
         data = db_read(lambda db: store.games(db, ctx.hours, ctx.now))
         return html(game_page.game_page(ctx, data, st.game is True, eff["sites"]))
 
+    async def kb_view(request: web.Request) -> web.Response:
+        _, _, eff = state()
+        ctx = ctx_for(request, eff)
+        cat = request.query.get("cat", "").strip()[:20]
+        scheme = "https" if request.headers.get("X-Forwarded-Proto", "").lower() == "https" else request.scheme
+        base = f"{scheme}://{request.host}" if request.host else "http://127.0.0.1:8140"
+        return html(kb_page.kb_page(ctx, base, cat))
+
     async def settings_view(request: web.Request) -> web.Response:
         _, st, eff = state()
         ctx = ctx_for(request, eff)
@@ -441,7 +449,7 @@ def make_app(db_path: str, mode: str, config_path: str | None = None, background
         app.on_cleanup.append(on_cleanup)
     for path, handler in (("/", overview), ("/events", events), ("/clients", clients), ("/client", client),
                           ("/rules", rules_view), ("/bots", bots_view), ("/proposals", proposals_view),
-                          ("/game", game_view), ("/settings", settings_view)):
+                          ("/game", game_view), ("/kb", kb_view), ("/settings", settings_view)):
         app.router.add_get(path, handler)
     app.router.add_post("/action", action)
     app.router.add_get("/events/export.{fmt}", events_export)

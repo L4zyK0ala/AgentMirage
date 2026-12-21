@@ -178,7 +178,7 @@ Tek bir istemciyi denemek için: `agentmirage crawlers --check "<User-Agent>" <I
 - puan alan istemcilerin nereden geldiğini gösteren dünya haritalı bir genel bakış,
 - tam metin arama, hızlı süzgeçler ve **CSV / JSONL dışa aktarımı** sunan olay günlüğü,
 - her istemci için ayrı bir sayfa,
-- kurallar, botlar, öneriler, oyun tuzağı ve ayarlar.
+- kurallar, botlar, öneriler, oyun tuzağı, görsel entegrasyon rehberli **Bilgi bankası (`/kb`)** ve ayarlar.
 
 Panelden yeniden başlatma gerekmeden şunlar değiştirilebilir:
 - engelleme ya da izleme modu,
