@@ -10,11 +10,27 @@ readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.11"
 dependencies = ["aiohttp>=3.10", "pyyaml>=6.0"]
+keywords = ["security", "waf", "reverse-proxy", "forward-auth", "honeypot", "ai-agents", "pentest-detection"]
 classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Environment :: Web Environment",
+  "Framework :: AsyncIO",
+  "Intended Audience :: System Administrators",
+  "Operating System :: POSIX :: Linux",
   "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
   "Topic :: Internet :: WWW/HTTP",
+  "Topic :: Internet :: WWW/HTTP :: HTTP Servers",
   "Topic :: Security",
 ]
+
+[project.urls]
+Homepage = "https://github.com/L4zyK0ala/AgentMirage"
+Documentation = "https://github.com/L4zyK0ala/AgentMirage/blob/main/docs/INTEGRATION.md"
+Issues = "https://github.com/L4zyK0ala/AgentMirage/issues"
+Changelog = "https://github.com/L4zyK0ala/AgentMirage/blob/main/CHANGELOG.md"
 
 [project.scripts]
 agentmirage = "agentmirage.__main__:main"

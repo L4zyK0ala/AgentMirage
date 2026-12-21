@@ -3,10 +3,28 @@ on:
   push: {tags: ["v*"]}
 permissions:
   contents: read
-  packages: write
 jobs:
-  image:
+  test:
     runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.13"}
+      - uses: actions/setup-node@v4
+        with: {node-version: "22"}
+      - run: pip install -r requirements.txt
+      - run: python -m agentmirage check
+      - run: python -m unittest discover -s tests
+      - run: cd edge && npm ci && npm test
+      - name: tag matches the package version
+        run: test "v$(python -c 'import agentmirage; print(agentmirage.__version__)')" = "${GITHUB_REF_NAME}"
+
+  image:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
     steps:
       - uses: actions/checkout@v4
       - run: echo "OWNER=${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_ENV"   # ghcr.io needs lower case
@@ -16,4 +34,22 @@ jobs:
         with:
           context: .
           push: true
-          tags: ghcr.io/${{ env.OWNER }}/agentmirage:${{ github.ref_name }}
+          tags: |
+            ghcr.io/${{ env.OWNER }}/agentmirage:${{ github.ref_name }}
+            ghcr.io/${{ env.OWNER }}/agentmirage:latest
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.licenses=Apache-2.0
+
+  pypi:
+    needs: test
+    runs-on: ubuntu-latest
+    environment: pypi           # PyPI trusted publishing: no token is stored in the repository
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.13"}
+      - run: pip install build && python -m build
+      - uses: pypa/gh-action-pypi-publish@release/v1
