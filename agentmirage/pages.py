@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -33,7 +34,7 @@ from .console import (
     ranges,
     sev_chip,
 )
-from . import store, tz_label
+from . import env, store, tz_label
 from .i18n import lang, t
 
 WORLD = Path(__file__).parent / "data" / "world.json"
@@ -214,14 +215,29 @@ background:var(--panel-2);border:1px solid var(--line-2);color:var(--text-2);whi
 .form-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;align-items:end}
 .field label{display:block;font:600 10.5px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin-bottom:5px}
 .field input,.field select{width:100%}
-/* world map */
+/* world map + live attack arcs (pure CSS/SVG, zero JS) */
 .map{padding:12px 16px 14px}
 .map svg{display:block;width:100%;height:auto}
-.map path{stroke:var(--panel);stroke-width:.6;fill:var(--f,#e2e8f0);transition:fill .15s}
-.map path:hover{stroke:var(--side);stroke-width:1}
+.map path.land{stroke:var(--panel);stroke-width:.6;fill:var(--f,#e2e8f0);transition:fill .15s}
+.map path.land:hover{stroke:var(--side);stroke-width:1}
+.map .arc-bg{fill:none;stroke-width:1.4;opacity:.22}
+.map .arc{fill:none;stroke-width:2;stroke-linecap:round;stroke-dasharray:8 14;animation:arcflow 2.4s linear infinite}
+@keyframes arcflow{from{stroke-dashoffset:44}to{stroke-dashoffset:0}}
+.map .beacon-ring{fill:none;stroke-width:1.5;opacity:.75;transform-box:fill-box;transform-origin:center;animation:beacon 2.2s ease-out infinite}
+@keyframes beacon{0%{transform:scale(.6);opacity:.9}100%{transform:scale(2.4);opacity:0}}
+.map .hub-ring{fill:none;stroke:#0284c7;stroke-width:1.8;transform-box:fill-box;transform-origin:center;animation:beacon 2.6s ease-out infinite}
+@media (prefers-reduced-motion:reduce){.map .arc,.map .beacon-ring,.map .hub-ring{animation:none}}
 .map .lg{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px;color:var(--muted);font-size:11px}
 .map .lg i{display:inline-block;width:22px;height:9px;border-radius:3px;background:var(--f)}
 .tbl-countries td{padding:7px 12px}
+/* Balanced panel heights & internal scrollboxes on Overview */
+.scroll.box.sm{max-height:175px}
+.scroll.box.md{max-height:360px}
+.panel.stretch{display:flex;flex-direction:column}
+.panel.stretch>.body{flex:1;display:flex;flex-direction:column;justify-content:center}
+.grid.eq{align-items:stretch}
+.grid.eq>.stack{display:flex;flex-direction:column;gap:14px}
+.grid.eq>.stack>.panel:last-child{flex:1}
 /* Knowledge base */
 .kb-list{display:grid;gap:16px}
 .kb-body{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(300px,.95fr);gap:20px;padding:16px;align-items:start}
@@ -311,6 +327,30 @@ def world() -> dict[str, Any]:
 # Sequential, one hue (magnitude, not state): light to dark on the light surface. Zero stays the neutral land colour.
 MAP_STEPS = ("#a9cde9", "#73aedb", "#3f8cc6", "#1f69a6", "#0d4778")
 MAP_BINS = (1, 3, 6, 11, 26)          # lower bounds: 1–2, 3–5, 6–10, 11–25, 26+
+_PAIR_RE = re.compile(r"(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)")
+# Coordinates on the 1000x430 Natural Earth projection for small countries omitted from 110m polygons.
+SMALL_COORDS: dict[str, tuple[float, float]] = {
+    "SG": (788.0, 272.0), "HK": (815.0, 204.0), "MO": (813.0, 205.0),
+    "BH": (630.0, 193.0), "MT": (535.0, 152.0), "MC": (515.0, 129.0),
+}
+
+
+@lru_cache(maxsize=1)
+def _centroids() -> dict[str, tuple[float, float]]:
+    """Mainland centroid (x, y) per ISO country code from world.json's largest polygon."""
+    out = dict(SMALL_COORDS)
+    for c in world()["countries"]:
+        parts = [p for p in c["d"].split("M") if p.strip()]
+        best_pts: list[tuple[float, float]] = []
+        for part in parts:
+            pts = [(float(x), float(y)) for x, y in _PAIR_RE.findall(part)]
+            if len(pts) > len(best_pts):
+                best_pts = pts
+        if best_pts:
+            xs = [p[0] for p in best_pts]
+            ys = [p[1] for p in best_pts]
+            out[c["c"]] = ((min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2)
+    return out
 
 
 def map_fill(n: int) -> str | None:
@@ -320,7 +360,8 @@ def map_fill(n: int) -> str | None:
     return MAP_STEPS[step]
 
 
-def world_map(rows: list[dict[str, Any]]) -> str:
+def world_map(rows: list[dict[str, Any]], recent: list[dict[str, Any]] | None = None,
+              now: float | None = None) -> str:
     w = world()
     by = {r["country"]: r for r in rows}
     tr = lang() == "tr"
@@ -333,17 +374,65 @@ def world_map(rows: list[dict[str, Any]]) -> str:
         tip = name + (t(f" · {n} clients · {r['events']} events", f" · {n} istemci · {r['events']} olay") if r else
                       t(" · none", " · yok"))
         style = f' style="--f:{fill}"' if fill else ""
-        paths.append(f'<path d="{c["d"]}"{style}><title>{_e(tip)}</title></path>')
+        paths.append(f'<path class="land" d="{c["d"]}"{style}><title>{_e(tip)}</title></path>')
+
+    # Live animated attack arcs from recent attacking countries to the shield location (pure SVG/CSS).
+    pts = _centroids()
+    home_code = (env("MAP_HOME", "TR") or "TR").upper()
+    hx, hy = pts.get(home_code, (585.0, 145.0))
+    sev_color = {"block": "#dc2626", "suspect": "#ea580c", "watch": "#d97706", "none": "#0284c7"}
+    live_by_cc: dict[str, dict[str, Any]] = {}
+    for ev in recent or []:
+        cc = (ev.get("country") or "").upper()
+        if not cc or cc not in pts or cc in live_by_cc:
+            continue
+        live_by_cc[cc] = ev
+        if len(live_by_cc) >= 12:
+            break
+
+    overlays: list[str] = []
+    for i, (cc, ev) in enumerate(live_by_cc.items()):
+        ox, oy = pts[cc]
+        col = sev_color.get(ev.get("level") or "none", "#dc2626")
+        tip = f"{ev.get('ip', '')} ({cc}) → {ev.get('site', '')} · {ev.get('level', '')}"
+        if cc != home_code:
+            mx = (ox + hx) / 2
+            dist = math.hypot(hx - ox, hy - oy)
+            my = min(oy, hy) - min(95.0, max(24.0, dist * 0.24))
+            d_arc = f"M{ox:.1f},{oy:.1f} Q{mx:.1f},{my:.1f} {hx:.1f},{hy:.1f}"
+            delay = f"{(i * 0.22):.2f}s"
+            overlays.append(
+                f'<path class="arc-bg" d="{d_arc}" stroke="{col}"/>'
+                f'<path class="arc" d="{d_arc}" stroke="{col}" style="animation-delay:{delay}"><title>{_e(tip)}</title></path>'
+            )
+        overlays.append(
+            f'<circle class="beacon-ring" cx="{ox:.1f}" cy="{oy:.1f}" r="5.5" stroke="{col}" style="animation-delay:{(i * 0.25):.2f}s"/>'
+            f'<circle cx="{ox:.1f}" cy="{oy:.1f}" r="3.4" fill="{col}" stroke="#fff" stroke-width="1"><title>{_e(tip)}</title></circle>'
+        )
+    if live_by_cc:
+        overlays.append(
+            f'<circle class="hub-ring" cx="{hx:.1f}" cy="{hy:.1f}" r="7"/>'
+            f'<circle cx="{hx:.1f}" cy="{hy:.1f}" r="4.5" fill="#0284c7" stroke="#fff" stroke-width="1.4">'
+            f'<title>{_e(t(f"AgentMirage Shield ({home_code})", f"AgentMirage Kalkanı ({home_code})"))}</title></circle>'
+        )
+
     labels = ["1–2", "3–5", "6–10", "11–25", "26+"]
     legend = "".join(f'<span><i style="--f:{col}"></i> {lab}</span>' for col, lab in zip(MAP_STEPS, labels))
+    live_note = (
+        f'<span class="chip on" style="margin-left:auto;font-size:10px;padding:3px 8px">'
+        f'<span class="dot pulse" style="--c:var(--sev-critical);width:6px;height:6px"></span>'
+        f'{_e(t(f"{len(live_by_cc)} live attack vectors → {home_code}", f"{len(live_by_cc)} canlı saldırı hattı → {home_code}"))}</span>'
+        if live_by_cc else ""
+    )
     unmapped = [r for r in rows if r["country"] not in {c["c"] for c in w["countries"]}]
     extra = ""
     if unmapped:
         extra = " · " + t("not on the map: ", "haritada yok: ") + ", ".join(
             f'{_e(r["country"])} ({r["clients"]})' for r in unmapped[:6])
     return (f'<div class="map"><svg viewBox="0 0 {w["width"]:g} {w["height"]:g}" role="img" '
-            f'aria-label="{_e(t("Clients by country", "Ülkelere göre istemciler"))}">{"".join(paths)}</svg>'
-            f'<div class="lg">{t("Clients:", "İstemci:")} {legend}<span>{extra}</span></div></div>')
+            f'aria-label="{_e(t("Clients by country", "Ülkelere göre istemciler"))}">{"".join(paths)}'
+            f'<g class="live-arcs">{"".join(overlays)}</g></svg>'
+            f'<div class="lg">{t("Clients:", "İstemci:")} {legend}<span>{extra}</span>{live_note}</div></div>')
 
 
 # Too small for the 110m map, but common in traffic: named in the table all the same.
@@ -447,28 +536,32 @@ def overview(ctx: Ctx, s: dict[str, Any], soc: dict[str, Any], countries: list[d
     rng = dict(ranges()).get(ctx.hours, f"{ctx.hours} h")
     rules = [(r["rule"], r["n"]) for r in s["rules"][:10]]
     cats = [(cat_label(c["category"]), c["n"]) for c in soc["categories"]]
+    ct_box = country_table(countries).replace("<div class='scroll'>", "<div class='scroll box md'>", 1)
+    actors_box = actors(ctx, s).replace("<div class='scroll'>", "<div class='scroll box md'>", 1)
+    rules_box = f"<div class='scroll box sm'>{_bars(rules, t('No rule triggered.', 'Tetiklenen kural yok.'), mono=True)}</div>"
+    cats_box = f"<div class='scroll box sm'>{_bars(cats, t('No classified clients.', 'Sınıflandırılmış istemci yok.'))}</div>"
     body = f"""{_posture(s, soc)}
 {kpis(s, soc, ref, manual)}
-<div class="grid">
-  {_panel(t("Attack origins", "Saldırı kaynakları"), world_map(countries), "c8", t(f"clients with a scored request · {rng}", f"puan alan istemciler · {rng}"))}
-  {_panel(t("Top countries", "En çok gelen ülkeler"), country_table(countries), "c4", rng)}
+<div class="grid eq">
+  {_panel(t("Live attack map", "Canlı saldırı haritası"), world_map(countries, s["recent"], ctx.now), "c8 stretch", t(f"live vectors & scored origins · {rng}", f"canlı saldırı hatları ve kaynaklar · {rng}"))}
+  {_panel(t("Top countries", "En çok gelen ülkeler"), ct_box, "c4", rng)}
 </div>
-<div class="grid top">
-  {_panel(t("Event timeline", "Olay zaman çizelgesi"), _timeline(soc), "c8", t("by severity", "önem düzeyine göre"))}
+<div class="grid eq">
+  {_panel(t("Event timeline", "Olay zaman çizelgesi"), _timeline(soc), "c8 stretch", t("by severity", "önem düzeyine göre"))}
   <div class="c4 stack">
-    {_panel(t("Threat classes", "Tehdit sınıfları"), _bars(cats, t("No classified clients.", "Sınıflandırılmış istemci yok.")), "", t("clients", "istemci"))}
-    {_panel(t("Top rules", "En sık kurallar"), _bars(rules, t("No rule triggered.", "Tetiklenen kural yok."), mono=True), "", "")}
+    {_panel(t("Threat classes", "Tehdit sınıfları"), cats_box, "", t("clients", "istemci"))}
+    {_panel(t("Top rules", "En sık kurallar"), rules_box, "", "")}
   </div>
 </div>
-<div class="grid">
-  {_panel(t("Riskiest clients", "En riskli istemciler"), actors(ctx, s), "c8", t("by score, top 15", "puana göre, ilk 15"))}
+<div class="grid eq">
+  {_panel(t("Riskiest clients", "En riskli istemciler"), actors_box, "c8", t("by score, top 15", "puana göre, ilk 15"))}
   {_panel(t("AI framework watchlist", "YZ çerçevesi izleme listesi"), _watchlist(soc, ctx.now), "c4", rng)}
 </div>
 <div class="grid">{_panel(t("Latest events", "Son olaylar"), feed(ctx, s["recent"], 15) +
     f'<div class="pager"><a href="/events?{urlencode({"hours": ctx.hours})}">{t("All events →", "Tüm olaylar →")}</a></div>', "c12", "")}</div>"""
     return shell(ctx, "overview", t("Overview", "Genel bakış"),
                  t("What reached the sites and what the shield did", "Sitelere ne geldi, kalkan ne yaptı"),
-                 body, refresh=60)
+                 body, refresh=30)
 
 
 def actors(ctx: Ctx, s: dict[str, Any], limit: int = 15) -> str:

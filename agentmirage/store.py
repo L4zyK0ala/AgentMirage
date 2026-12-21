@@ -280,7 +280,7 @@ def summary(db: sqlite3.Connection, hours: int) -> dict[str, Any]:
         "SELECT site, COUNT(DISTINCT ip) AS clients, COUNT(*) AS events FROM events WHERE ts >= ? GROUP BY site",
         (since,))]
     recent = [dict(r) for r in db.execute(
-        """SELECT ts, site, ip, method, path, status, ua, scored, points, level, category
+        """SELECT ts, site, ip, method, path, status, ua, country, scored, points, level, category
              FROM events WHERE ts >= ? ORDER BY ts DESC, id DESC LIMIT 100""", (since,))]
     return {
         "hours": hours,
