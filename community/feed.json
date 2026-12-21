@@ -1,10 +1,262 @@
 {
   "schema": "agentmirage.community/v1",
-  "generated_at": "2026-12-21T20:35:00Z",
+  "generated_at": "2026-12-21T21:00:34Z",
   "version": "0.2.0",
   "privacy": "no_ips_no_sites_no_paths",
-  "contributors": 0,
-  "markers": [],
-  "ja4h_botnets": [],
-  "rule_counts": {}
+  "contributors": 1,
+  "markers": [
+    {
+      "value": "artex-agent",
+      "framework": "artex",
+      "confidence": "medium",
+      "op": "contains",
+      "reports": 1
+    },
+    {
+      "value": "artex-audit/",
+      "framework": "artex",
+      "confidence": "medium",
+      "op": "contains",
+      "reports": 1
+    },
+    {
+      "value": "artex-auth-pentest",
+      "framework": "artex",
+      "confidence": "medium",
+      "op": "contains",
+      "reports": 1
+    },
+    {
+      "value": "artex-canary-",
+      "framework": "artex",
+      "confidence": "medium",
+      "op": "contains",
+      "reports": 1
+    },
+    {
+      "value": "artex-judge-r121",
+      "framework": "artex",
+      "confidence": "medium",
+      "op": "contains",
+      "reports": 1
+    },
+    {
+      "value": "artex-pentest/",
+      "framework": "artex",
+      "confidence": "medium",
+      "op": "contains",
+      "reports": 1
+    },
+    {
+      "value": "artex-readonly/",
+      "framework": "artex",
+      "confidence": "medium",
+      "op": "contains",
+      "reports": 1
+    },
+    {
+      "value": "artex-spawn/",
+      "framework": "artex",
+      "confidence": "medium",
+      "op": "contains",
+      "reports": 1
+    },
+    {
+      "value": "artex-update-check",
+      "framework": "artex",
+      "confidence": "medium",
+      "op": "contains",
+      "reports": 1
+    },
+    {
+      "value": "ARTEX-worker/",
+      "framework": "artex",
+      "confidence": "medium",
+      "op": "contains",
+      "reports": 1
+    },
+    {
+      "value": "blitzstrike/",
+      "framework": "blitzstrike",
+      "confidence": "medium",
+      "op": "contains",
+      "reports": 1
+    },
+    {
+      "value": "clearwing-asm/",
+      "framework": "clearwing",
+      "confidence": "medium",
+      "op": "contains",
+      "reports": 1
+    },
+    {
+      "value": "clpz-diag/",
+      "framework": "clpz",
+      "confidence": "medium",
+      "op": "contains",
+      "reports": 1
+    },
+    {
+      "value": "CLPZ-ESC2/",
+      "framework": "clpz",
+      "confidence": "medium",
+      "op": "contains",
+      "reports": 1
+    },
+    {
+      "value": "clpz-estado/",
+      "framework": "clpz",
+      "confidence": "medium",
+      "op": "contains",
+      "reports": 1
+    },
+    {
+      "value": "CLPZ-IDOR/",
+      "framework": "clpz",
+      "confidence": "medium",
+      "op": "contains",
+      "reports": 1
+    },
+    {
+      "value": "clpz-limpeza/",
+      "framework": "clpz",
+      "confidence": "medium",
+      "op": "contains",
+      "reports": 1
+    },
+    {
+      "value": "CLPZ-PROF/",
+      "framework": "clpz",
+      "confidence": "medium",
+      "op": "contains",
+      "reports": 1
+    },
+    {
+      "value": "decepticon-roe/",
+      "framework": "decepticon",
+      "confidence": "medium",
+      "op": "contains",
+      "reports": 1
+    },
+    {
+      "value": "LazyOwn/",
+      "framework": "lazyown",
+      "confidence": "medium",
+      "op": "contains",
+      "reports": 1
+    },
+    {
+      "value": "mergen",
+      "framework": "mergen",
+      "confidence": "medium",
+      "op": "contains",
+      "reports": 1
+    },
+    {
+      "value": "Mitsu updater",
+      "framework": "mitsu",
+      "confidence": "medium",
+      "op": "contains",
+      "reports": 1
+    },
+    {
+      "value": "Mozilla/5.0 ARTeX",
+      "framework": "artex",
+      "confidence": "medium",
+      "op": "contains",
+      "reports": 1
+    },
+    {
+      "value": "Nebula-Terminal/",
+      "framework": "nebula",
+      "confidence": "medium",
+      "op": "contains",
+      "reports": 1
+    },
+    {
+      "value": "NeuroSploit/",
+      "framework": "neurosploit",
+      "confidence": "medium",
+      "op": "contains",
+      "reports": 1
+    },
+    {
+      "value": "NyxStrike/",
+      "framework": "nyxstrike",
+      "confidence": "medium",
+      "op": "contains",
+      "reports": 1
+    },
+    {
+      "value": "pensar-apex",
+      "framework": "apex",
+      "confidence": "medium",
+      "op": "contains",
+      "reports": 1
+    },
+    {
+      "value": "pentest-ai/",
+      "framework": "pentest_ai",
+      "confidence": "medium",
+      "op": "contains",
+      "reports": 1
+    },
+    {
+      "value": "pentestcode",
+      "framework": "pentestcode",
+      "confidence": "medium",
+      "op": "contains",
+      "reports": 1
+    },
+    {
+      "value": "PentestCopilot/",
+      "framework": "pentest_copilot",
+      "confidence": "medium",
+      "op": "contains",
+      "reports": 1
+    },
+    {
+      "value": "pentesterflow/",
+      "framework": "pentesterflow",
+      "confidence": "medium",
+      "op": "contains",
+      "reports": 1
+    },
+    {
+      "value": "scopeweaver",
+      "framework": "artex",
+      "confidence": "medium",
+      "op": "contains",
+      "reports": 1
+    },
+    {
+      "value": "Vigilo-Preflight/",
+      "framework": "vigilo",
+      "confidence": "medium",
+      "op": "contains",
+      "reports": 1
+    }
+  ],
+  "ja4h_botnets": [
+    {
+      "ja4h": "ge11nr080000_1b6b466e221b_000000000000",
+      "distinct_ips": 49,
+      "events": 51,
+      "reporters": 1
+    }
+  ],
+  "rule_counts": {
+    "bot.declared": 4098,
+    "client.spoofed_browser": 130,
+    "probe.admin_panels": 115,
+    "client.distributed_fingerprint": 43,
+    "probe.secrets_files": 19,
+    "behavior.path_spray": 11,
+    "behavior.not_found_spray": 9,
+    "recon.api_spec": 7,
+    "payload.traversal": 3,
+    "behavior.burst_pause": 2,
+    "behavior.spec_then_spray": 1,
+    "scanner.headless_ua": 1
+  }
 }
