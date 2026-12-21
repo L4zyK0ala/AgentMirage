@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
 
-from . import __version__, campaigns, settings
+from . import __version__
 
 DEFAULT_REPO = "L4zyK0ala/AgentMirage"
 _FENCED_JSON = re.compile(r"```json\s*(\{.*?\})\s*```", re.S | re.I)
@@ -31,9 +31,10 @@ _SLUG_RE = re.compile(r"^[a-z0-9_]{1,40}$")
 _RULE_RE = re.compile(r"^[a-z0-9_]+(\.[a-z0-9_]+)+$")
 
 
-def export_bundle(db: sqlite3.Connection, st: settings.Settings, *, hours: int = 168,
+def export_bundle(db: sqlite3.Connection, st: Any, *, hours: int = 168,
                   now: float | None = None) -> dict[str, Any]:
     """Build an anonymized community intelligence bundle safe to share publicly."""
+    from . import campaigns, settings
     now = time.time() if now is None else now
     since = int(now - hours * 3600)
 
