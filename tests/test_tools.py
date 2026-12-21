@@ -162,6 +162,35 @@ class WizardTests(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             wizard.write(wizard.build(ans, self.out, catalog.ROOT), force=False)
 
+    def test_forward_auth(self):
+        base = {"scenario": "forward-auth", "lang": "en", "mode": "observe", "client_ip_header": "x-forwarded-for",
+                "trusted": ["172.16.0.0/12"], "allow": [], "admin_bind": "127.0.0.1:8140",
+                "sites": [{"name": "app.example", "hosts": ["app.example", "www.app.example"]}]}
+        files = wizard.build({**base, "front": "nginx", "listen": "127.0.0.1:8081"}, self.out, catalog.ROOT)
+        cfg, compose = self._check_docker(files)
+        site = cfg.sites[0]
+        self.assertEqual((site.upstream, site.static), (None, None))     # judged, not served
+        proxy = compose["services"]["proxy"]
+        self.assertEqual(proxy["command"][-2:], ["--verdict-port", "8081"])
+        self.assertEqual(proxy["ports"], ["127.0.0.1:8081:8081"])
+        self.assertIn("8081/healthz", " ".join(proxy["healthcheck"]["test"]))
+        conf = (self.out / "nginx-agentmirage-verdict.conf").read_text()
+        for line in ("proxy_pass http://127.0.0.1:8081/verdict;", "X-Forwarded-Uri $request_uri", "auth_request /_agentmirage_verdict;"):
+            self.assertIn(line, conf)
+        self.assertIn("nginx-agentmirage-verdict.conf", files[self.out / "NEXT-STEPS.md"])
+
+        out2 = self.out.parent / "traefik"
+        t = wizard.build({**base, "front": "traefik", "network": "web"}, out2, catalog.ROOT)
+        rules = yaml.safe_load(t[out2 / "traefik-agentmirage.yml"])
+        self.assertEqual(rules["http"]["middlewares"]["agentmirage"]["forwardAuth"]["address"], "http://agentmirage:8081/verdict")
+        compose = yaml.safe_load(t[out2 / "docker-compose.yml"])
+        self.assertEqual(compose["networks"]["front"], {"external": True, "name": "web"})
+        self.assertNotIn("ports", compose["services"]["proxy"])
+
+        out3 = self.out.parent / "caddy"
+        c = wizard.build({**base, "front": "caddy", "listen": "0.0.0.0:9000"}, out3, catalog.ROOT)
+        self.assertIn("forward_auth 127.0.0.1:9000 {\n        uri /verdict", c[out3 / "Caddyfile-agentmirage"])
+
     def test_workers_replay_export(self):
         w = wizard.build({"scenario": "workers", "lang": "en",
                           "sites": [{"name": "example.com.tr", "hosts": ["example.com.tr", "www.example.com.tr"]}]},

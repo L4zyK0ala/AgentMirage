@@ -44,7 +44,7 @@ complete WAF. Keep your WAF, patches and authentication.
 No installation in front of anything. The same engine runs over your access logs:
 
 ```bash
-pip install git+https://github.com/<owner>/agentmirage      # or: git clone, then pip install .
+pipx install agentmirage                                    # or: pip install agentmirage
 agentmirage replay /var/log/nginx/access.log*                # combined or JSON lines, .gz ok
 agentmirage replay --ip-from x_forwarded_for --trusted 10.0.0.0/8 lb-access.log   # behind a load balancer
 ```
@@ -63,12 +63,32 @@ agentmirage setup            # asks in Turkish if your locale is Turkish; --lang
 |---|---|---|
 | `tunnel` | apps behind Cloudflare Tunnel or another connector container | Docker Compose joining the tunnel's network, sensor config, secrets, steps |
 | `reverse-proxy` | your own nginx / Caddy / HAProxy / load balancer in front | Docker Compose on a local port, nginx snippet, trusted proxy chain |
+| `forward-auth` | nginx, Traefik or Caddy keeps the traffic and only asks AgentMirage | Docker Compose with a verdict port, an `auth_request` / ForwardAuth / `forward_auth` snippet |
 | `workers` | sites already on Cloudflare, no server of your own | Wrangler configs for the central Worker and one gateway per site |
 | `replay` | trying it out, audits, large estates | a script that analyses your logs, optional console database |
 | `waf-export` | you already run ModSecurity/Coraza, nginx/OpenResty, FortiWeb, F5... | ModSecurity rules, an nginx `map`, a regex list for custom WAF signatures |
 
 Files go to `deploy/` (git-ignored); nothing is overwritten without `--force`. `--answers
 file.yaml` replays a saved set of answers without questions (`--save-answers` writes one).
+
+## Plugging it into what you already run
+
+Do not want another hop in front of your app? **Verdict mode** lets nginx (`auth_request`),
+Traefik (ForwardAuth) or Caddy (`forward_auth`) ask AgentMirage about each request and get 200 or
+403 back; your proxy keeps the traffic. For Caddy:
+
+```caddyfile
+shop.example {
+    forward_auth 127.0.0.1:8081 {
+        uri /verdict
+    }
+    reverse_proxy app:3000
+}
+```
+
+It has no traps and cannot see response codes, so it catches less than the reverse proxy. The
+trade-offs, the nginx and Traefik versions, Workers and WAF export are in
+[docs/INTEGRATION.md](docs/INTEGRATION.md).
 
 ## Larger infrastructures
 

@@ -85,6 +85,8 @@ class ProxyTests(AioHTTPTestCase):
               blog:
                 hosts: [blog.test]
                 static: {tmp / 'site'}
+              judge:
+                hosts: [judge.test]
             """))
         self.db = str(tmp / "agentmirage.sqlite3")
         # what the admin container would have written: one Googlebot range, one Yandex address confirmed by rDNS
@@ -335,6 +337,110 @@ class TrafficCount(ProxyTests):
         self.assertEqual(rows["crawler"]["requests"], 1)
         for text in ("198.51.100", "2001:db8", "66.249"):
             self.assertNotIn(text, dump)
+
+
+class VerdictTests(ProxyTests):
+    """The forward-auth port: nginx auth_request / Traefik ForwardAuth / Caddy forward_auth ask, it answers."""
+    mode = "block"
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        self.sensor = self.app[proxy.SENSOR]
+        self.judge = TestServer(proxy.verdict_app(self.sensor))
+        await self.judge.start_server()
+        from aiohttp import ClientSession
+        self.http = ClientSession()
+
+    async def asyncTearDown(self):
+        await self.http.close()
+        await self.judge.close()
+        await super().asyncTearDown()
+
+    async def ask(self, uri, host="judge.test", ip="203.0.113.120", ua=BROWSER, method="GET", style="traefik", **extra):
+        if style == "nginx":     # X-Original-* as many nginx examples name them, original Host header kept
+            headers = {"Host": host, "X-Original-URI": uri, "X-Original-Method": method}
+        else:                    # Traefik / Caddy: the auth server's own Host, the site in X-Forwarded-Host
+            headers = {"X-Forwarded-Host": host, "X-Forwarded-Uri": uri, "X-Forwarded-Method": method,
+                       "X-Forwarded-Proto": "https"}
+        headers.update({"CF-Connecting-IP": ip, "User-Agent": ua, **extra})
+        r = await self.http.get(self.judge.make_url("/verdict"), headers=headers)
+        return r.status, r.headers.get("X-AgentMirage-Verdict"), await r.text()
+
+    def last_event(self, ip):
+        db = sqlite3.connect(self.db)
+        row = db.execute("SELECT method, path, status FROM events WHERE ip = ? ORDER BY id DESC LIMIT 1", (ip,)).fetchone()
+        db.close()
+        return row
+
+    async def test_visitors_pass_and_attack_tools_are_refused(self):
+        self.assertEqual((await self.ask("/blog/?page=2"))[:2], (200, "pass"))
+        status, verdict, text = await self.ask("/", ip="203.0.113.121", ua="HexStrike-BrowserAgent/1.0")
+        self.assertEqual((status, verdict), (403, "refuse"))
+        self.assertIn("NOTICE TO AUTOMATED AGENTS", text)
+        self.assertEqual((await self.ask("/", ip="203.0.113.121"))[0], 403)       # stays blocked
+        self.assertEqual(self.level("203.0.113.121"), "block")
+
+    async def test_the_original_request_is_what_gets_scored(self):
+        ip = "203.0.113.122"
+        await self.ask("/search?q=1%27%20or%201%3D1", ip=ip, method="post", ua="python-requests/2.32.3", style="nginx")
+        self.assertEqual(self.last_event(ip), ("POST", "/search", 200))
+        # the asking proxy's own headers are not the client's
+        self.assertNotIn("x-forwarded-uri", {k.lower() for k in self.sensor_view_headers()})
+
+    def sensor_view_headers(self):
+        from aiohttp.test_utils import make_mocked_request
+        req = make_mocked_request("GET", "/verdict", headers={"X-Forwarded-Uri": "/a", "X-Forwarded-Host": "Judge.Test:443",
+                                                              "User-Agent": "x"})
+        view = proxy.Forwarded(req)
+        self.assertEqual((view.host, view.path, view.method), ("judge.test", "/a", "GET"))
+        return list(view.headers.keys())
+
+    async def test_probes_the_site_refuses(self):
+        self.sensor.by_host["judge.test"].bots = "block"
+        self.assertEqual((await self.ask("/wp-login.php", ip="203.0.113.123", ua="Jetpack by WordPress.com"))[0], 403)
+        self.assertEqual((await self.ask("/", ip="203.0.113.123"))[0], 200)
+
+    async def test_allow_list_crawlers_and_unknown_hosts_pass(self):
+        self.assertEqual((await self.ask("/", ip="10.8.0.7", ua="sqlmap/1.8"))[:2], (200, "pass"))
+        self.assertEqual((await self.ask("/", ip="66.249.66.1", ua=GOOGLEBOT))[:2], (200, "pass"))
+        self.assertEqual((await self.ask("/", host="other.test", ua="sqlmap/1.8"))[:2], (200, "unknown-host"))
+        self.assertIsNone(self.level("10.8.0.7"))
+
+    async def test_a_proxy_that_is_not_trusted_gets_an_error_not_a_verdict(self):
+        self.sensor.cfg.trusted_proxies = []
+        status, _, text = await self.ask("/", ua="sqlmap/1.8")
+        self.assertEqual(status, 500)
+        self.assertIn("trusted_proxies", text)
+
+    async def test_health_and_bad_questions(self):
+        self.assertEqual((await self.http.get(self.judge.make_url("/healthz"))).status, 200)
+        self.assertEqual((await self.http.get(self.judge.make_url("/verdict"))).status, 400)
+
+    async def test_no_traps_and_no_serving(self):
+        self.assertEqual((await self.ask("/.env", ip="203.0.113.124", ua="curl/8.5.0"))[:2], (200, "pass"))
+        self.assertEqual((await self.req("/", host="judge.test")).status, 502)      # judged, never served
+
+    async def test_counted_like_proxied_traffic(self):
+        await self.ask("/", ip="198.51.100.130", ua="curl/8.5.0")
+        self.sensor.flush_refused()
+        db = connect(self.db, readonly=True)
+        rows = {(r["site"], r["kind"]): r["requests"] for r in traffic(db)}
+        db.close()
+        self.assertEqual(rows.get(("judge", "curl")), 1)
+
+
+class VerdictObserved(VerdictTests):
+    mode = "observe"
+
+    async def test_visitors_pass_and_attack_tools_are_refused(self):
+        self.assertEqual((await self.ask("/", ua="HexStrike-BrowserAgent/1.0", ip="203.0.113.125"))[:2], (200, "pass"))
+        self.assertEqual(self.level("203.0.113.125"), "block")
+
+    async def test_probes_the_site_refuses(self):
+        pass
+
+    async def test_a_proxy_that_is_not_trusted_gets_an_error_not_a_verdict(self):
+        pass
 
 
 class SharedAddress(ProxyTests):

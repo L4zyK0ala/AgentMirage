@@ -46,7 +46,7 @@ tam bir WAF değildir. WAF'ınızı, yamalarınızı ve kimlik doğrulamanızı 
 Hiçbir şeyin önüne kurulum yapılmaz. Aynı motor erişim loglarınızın üzerinden geçer:
 
 ```bash
-pip install git+https://github.com/<owner>/agentmirage      # ya da: git clone, sonra pip install .
+pipx install agentmirage                                    # ya da: pip install agentmirage
 agentmirage replay /var/log/nginx/access.log*                # combined ya da JSON satırları, .gz olur
 agentmirage replay --ip-from x_forwarded_for --trusted 10.0.0.0/8 lb-access.log   # yük dengeleyici arkasında
 ```
@@ -65,6 +65,7 @@ agentmirage setup            # sistem diliniz Türkçeyse Türkçe sorar; --lang
 |---|---|---|
 | `tunnel` | Cloudflare Tunnel ya da başka bir bağlantı konteynerinin arkasındaki uygulamalar | tünelin ağına katılan Docker Compose, sensör ayarı, sırlar, adımlar |
 | `reverse-proxy` | önünde kendi nginx / Caddy / HAProxy / yük dengeleyiciniz olanlar | yerel portta Docker Compose, nginx parçası, güvenilir proxy zinciri |
+| `forward-auth` | trafiği nginx, Traefik ya da Caddy taşır, AgentMirage'a yalnızca sorar | karar portlu Docker Compose, `auth_request` / ForwardAuth / `forward_auth` parçası |
 | `workers` | zaten Cloudflare'de olan, kendi sunucusu olmayan siteler | merkez Worker ve site başına bir ağ geçidi için Wrangler ayarları |
 | `replay` | denemek, denetim, büyük altyapılar | loglarınızı inceleyen bir betik, isteğe bağlı ekran veritabanı |
 | `waf-export` | zaten ModSecurity/Coraza, nginx/OpenResty, FortiWeb, F5... kullananlar | ModSecurity kuralları, nginx `map`, özel WAF imzaları için regex listesi |
@@ -72,6 +73,25 @@ agentmirage setup            # sistem diliniz Türkçeyse Türkçe sorar; --lang
 Dosyalar `deploy/` klasörüne yazılır (git dışı); `--force` olmadan hiçbir şeyin üzerine
 yazılmaz. `--answers dosya.yaml` kayıtlı cevaplarla soru sormadan üretir (`--save-answers`
 kaydeder).
+
+## Mevcut altyapınıza bağlamak
+
+Uygulamanızın önüne bir durak daha eklemek istemiyor musunuz? **Karar modunda** nginx
+(`auth_request`), Traefik (ForwardAuth) ya da Caddy (`forward_auth`) her isteği AgentMirage'a sorar
+ve 200 ya da 403 alır; trafiği yine sizin proxy'niz taşır. Caddy için:
+
+```caddyfile
+shop.example {
+    forward_auth 127.0.0.1:8081 {
+        uri /verdict
+    }
+    reverse_proxy app:3000
+}
+```
+
+Tuzak yoktur ve yanıt kodlarını göremez, bu yüzden ters proxy'den daha azını yakalar. Artıları ve
+eksileri, nginx ve Traefik örnekleri, Workers ve WAF dışa aktarımı
+[docs/INTEGRATION.md](docs/INTEGRATION.md) dosyasında (İngilizce).
 
 ## Büyük altyapılar
 

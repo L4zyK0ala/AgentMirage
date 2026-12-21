@@ -6,6 +6,10 @@
 Every request is matched against the catalog, traps are served or planted, and
 the client's IP state is updated after the response. Observe mode never refuses
 a request; block mode answers 403 once the IP reaches the block level.
+
+Verdict mode (``--verdict-port``) answers the same question without carrying the
+traffic: nginx ``auth_request``, Traefik ForwardAuth or Caddy ``forward_auth`` ask
+"may this request pass?" and get 200 or 403. See docs/INTEGRATION.md.
 """
 
 from __future__ import annotations
@@ -23,7 +27,8 @@ from typing import Any
 
 import yaml
 from aiohttp import ClientSession, ClientTimeout, web
-from multidict import CIMultiDict
+from multidict import CIMultiDict, CIMultiDictProxy
+from urllib.parse import unquote
 
 from . import bots, catalog, env, game, settings
 from .deception import decoy_env, inject_comment, robots_with_trap, trap_body, traps_for
@@ -36,6 +41,7 @@ log = logging.getLogger("agentmirage")
 SENSOR = web.AppKey("sensor", object)
 HOUSEKEEPING = web.AppKey("housekeeping", asyncio.Task)
 COUNTER = web.AppKey("counter", asyncio.Task)
+VERDICT_RUNNER = web.AppKey("verdict_runner", web.AppRunner)
 
 HOP_BY_HOP = {
     "connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "proxy-connection", "te", "trailer",
@@ -51,8 +57,43 @@ MAX_STATES = 50_000
 STATE_TTL = 2 * 86400
 FLUSH_EVERY = 30             # seconds between writes of the refusal counter
 MAX_COUNTS = 20_000          # addresses held before an early write
+VERDICT_HEADER = "X-AgentMirage-Verdict"
+# Headers the asking proxy adds to describe the original request; not part of what the client sent.
+ASKER_HEADERS = {
+    "x-forwarded-method", "x-forwarded-uri", "x-forwarded-host", "x-forwarded-proto", "x-forwarded-port",
+    "x-forwarded-prefix", "x-forwarded-server", "x-original-method", "x-original-uri", "x-original-url",
+    "x-original-host", "content-length",
+}
 
 from .netutil import CLIENT_IP_HEADERS, Network, _in, _nets, resolve_client_ip  # noqa: F401 (re-exported)
+
+
+def passed() -> web.Response:
+    return web.Response(status=200, headers={VERDICT_HEADER: "pass", "Cache-Control": "no-store"})
+
+
+class Forwarded(dict):
+    """The original request as a forward-auth question describes it, shaped like the parts of
+    ``web.Request`` the sensor reads. The dict holds per-request notes (``kind``), like a request does."""
+
+    def __init__(self, request: web.Request):
+        super().__init__()
+        h = request.headers
+        self._request = request
+        self.method = (h.get("x-forwarded-method") or h.get("x-original-method") or "GET").upper()[:16]
+        uri = h.get("x-forwarded-uri") or h.get("x-original-uri") or "/"
+        if "://" in uri.split("?", 1)[0]:      # a full URL (X-Original-URL style): keep the path and query
+            uri = "/" + uri.split("://", 1)[1].partition("/")[2]
+        self.raw_path = uri if uri.startswith("/") else "/" + uri
+        self.path = unquote(self.raw_path.partition("?")[0])
+        host = (h.get("x-forwarded-host") or h.get("x-original-host") or request.host or "").split(",")[0].strip()
+        self.host = (host[1:host.find("]")] if host.startswith("[") and "]" in host else host.split(":")[0]).lower()
+        self.headers = CIMultiDictProxy(CIMultiDict((k, v) for k, v in h.items() if k.lower() not in ASKER_HEADERS))
+        self.content_length = request.content_length
+        self.remote = request.remote
+
+    async def read(self) -> bytes:
+        return await self._request.read()
 
 
 @dataclass
@@ -92,8 +133,9 @@ class Config:
         trusted = cip.get("trusted_proxies", raw.get("trusted_proxies"))
         sites = []
         for name, s in (raw.get("sites") or {}).items():
-            if bool(s.get("upstream")) == bool(s.get("static")):
-                raise ValueError(f"site {name}: set exactly one of upstream / static")
+            if s.get("upstream") and s.get("static"):
+                raise ValueError(f"site {name}: set at most one of upstream / static "
+                                 "(neither: the site is only judged on the verdict port)")
             if s.get("bots", "allow") not in bots.POLICIES:
                 raise ValueError(f"site {name}: bots must be allow, hostile or block, not {s.get('bots')!r}")
             sites.append(Site(
@@ -148,6 +190,7 @@ class Sensor:
         self.allow = list(cfg.allow_ips)
         self.blocks: dict[str, float] = {}
         self.clears: dict[str, float] = {}
+        self.warned: set[str] = set()   # misconfigurations already logged by the verdict port
         self.settings = settings.Watcher(Path(cfg.db_path).parent / settings.FILE_NAME)
         self.apply_settings()
         if not cfg.trap_seed:
@@ -300,24 +343,55 @@ class Sensor:
             return web.Response(status=421, text="unknown host\n")
         ip = self.client_ip(request)
         resp = await self.answer(request, site, ip)
-        if not _in(ip, self.allow):       # the owner's own requests would only blur the picture
-            kind = request.get("kind") or ua_family(request.headers.get("user-agent", ""))
-            self.traffic.add(day_of(time.time()), site.name, kind, ip, resp.status)
+        self.count(request, site, ip, resp.status)
         return resp
 
-    async def answer(self, request: web.Request, site: Site, ip: str) -> web.StreamResponse:
+    def count(self, request: Any, site: Site, ip: str, status: int) -> None:
+        if not _in(ip, self.allow):       # the owner's own requests would only blur the picture
+            kind = request.get("kind") or ua_family(request.headers.get("user-agent", ""))
+            self.traffic.add(day_of(time.time()), site.name, kind, ip, status)
+
+    async def verdict(self, request: web.Request) -> web.StreamResponse:
+        """A forward-auth question from nginx / Traefik / Caddy: may the request it describes pass?"""
+        h = request.headers
+        if "x-forwarded-uri" not in h and "x-original-uri" not in h:
+            if request.path == "/healthz":
+                return web.Response(text="ok\n")
+            return web.Response(status=400, text="AgentMirage verdict port: send X-Forwarded-Uri (see docs/INTEGRATION.md)\n")
+        peer = request.remote or ""
+        if not _in(peer, self.cfg.trusted_proxies):
+            # Answering would score the proxy itself instead of the visitor, and in block mode refuse everyone.
+            if peer not in self.warned:
+                self.warned.add(peer)
+                log.error("verdict from %s, which is not in client_ip.trusted_proxies: answering 500", peer)
+            return web.Response(status=500, text=f"AgentMirage: {peer} is not in client_ip.trusted_proxies\n")
+        view = Forwarded(request)
+        site = self.by_host.get(view.host)
+        if site is None:   # no opinion about a site it does not know: let it through, say so once
+            if view.host not in self.warned:
+                self.warned.add(view.host)
+                log.warning("verdict asked for unknown host %r: passing it", view.host)
+            return web.Response(status=200, headers={VERDICT_HEADER: "unknown-host"})
+        ip = self.client_ip(request)
+        resp = await self.answer(view, site, ip, verdict=True)
+        self.count(view, site, ip, resp.status)
+        return resp
+
+    async def answer(self, request: Any, site: Site, ip: str, verdict: bool = False) -> web.StreamResponse:
+        """Answer one request. ``verdict``: ``request`` is a :class:`Forwarded` view of a forward-auth question;
+        nothing is served, the answer is 200 (pass) or 403, and there are no traps (nothing plants them)."""
         assert site.rules is not None
         rules = site.rules
 
         self.apply_settings()
         rules = site.rules   # settings may have rebuilt it
-        traps = traps_for(self.cfg.trap_seed, site.name)
+        traps = None if verdict else traps_for(self.cfg.trap_seed, site.name)
         in_game = self.game_on and traps is not None and request.path.startswith(traps.game_path)
         if _in(ip, self.allow):
             if in_game:        # the owner trying it out: shown as a test, never scored
                 assert traps is not None
                 return await self.play(request, site, traps.game_path, ip, request.headers.get("user-agent", ""), [], True)
-            return await self.serve(request, site, None, ip)
+            return passed() if verdict else await self.serve(request, site, None, ip)
         ua = request.headers.get("user-agent", "")
         now = time.time()
         if self.blocks.get(ip, 0) > now:   # blocked from the console: refused in either mode
@@ -325,12 +399,12 @@ class Sensor:
             self.observe(site, request, ip, ua, [MANUAL_RULE["id"]], [], 403, st, now)
             self.count_refused(site, request, ip, st, now)
             return web.Response(status=403, text=f"403 Forbidden\n\n{self.notice}\n",
-                                headers={"Cache-Control": "no-store"})
+                                headers={"Cache-Control": "no-store", **({VERDICT_HEADER: "refuse"} if verdict else {})})
         kind, claimed = bots.classify(ua, ip, self.bots, self.verified)
         if kind in ("crawler", "preview"):
             request["kind"] = kind
         if kind == "crawler":   # from its operator's own addresses: never scored, never trapped
-            return await self.serve(request, site, None, ip)
+            return passed() if verdict else await self.serve(request, site, None, ip)
 
         body = await self.read_small_body(request, rules.limits["body"])
         body_text = body.decode("utf-8", "replace") if body else ""
@@ -380,7 +454,10 @@ class Sensor:
             if refuse:
                 self.observe(site, request, ip, ua, hits, marks, 403, st, now, nav, refused_bot)
                 self.count_refused(site, request, ip, st, now)
-                return self.refusal(traps, rules, ua, hits)
+                resp403 = self.refusal(traps, rules, ua, hits)
+                if verdict:
+                    resp403.headers[VERDICT_HEADER] = "refuse"
+                return resp403
 
         if trap in ("comment", "robots"):
             payload, ctype = trap_body(trap, self.notice, traps.game_path if self.game_on and traps else None)
@@ -392,6 +469,8 @@ class Sensor:
             resp = web.Response(body=decoy_env(traps, self.notice, self.game_on), headers={
                 "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store",
                 "X-Robots-Tag": "noindex, nofollow"})
+        elif verdict:
+            resp = passed()   # the status is unknown here: rules that wait for a 404 or a 200 stay quiet
         else:
             resp = await self.serve(request, site, traps, ip, body)
 
@@ -427,6 +506,8 @@ class Sensor:
                     body: bytes | None = None) -> web.StreamResponse:
         if site.static is not None:
             return await self.serve_static(request, site, traps)
+        if site.upstream is None:
+            return web.Response(status=502, text="this site is only judged on the verdict port, not served here\n")
         return await self.serve_upstream(request, site, traps, ip, body)
 
     async def serve_static(self, request: web.Request, site: Site, traps) -> web.StreamResponse:
@@ -547,7 +628,14 @@ async def _counter(app: web.Application) -> None:
         sensor.flush_refused()
 
 
-def make_app(config_path: str | Path) -> web.Application:
+def verdict_app(sensor: Sensor) -> web.Application:
+    """The forward-auth endpoint: any path, the question is in the X-Forwarded-* headers."""
+    app = web.Application(client_max_size=1024 * 1024)
+    app.router.add_route("*", "/{tail:.*}", sensor.verdict)
+    return app
+
+
+def make_app(config_path: str | Path, verdict_port: int = 0, verdict_host: str = "0.0.0.0") -> web.Application:
     compiled = catalog.compiled(catalog.load())
     cfg = Config.load(config_path, compiled)
     sensor = Sensor(cfg, compiled)
@@ -558,10 +646,18 @@ def make_app(config_path: str | Path) -> web.Application:
         sensor.session = ClientSession(timeout=ClientTimeout(total=120, connect=10), auto_decompress=False)
         app[HOUSEKEEPING] = asyncio.create_task(_housekeeping(app))
         app[COUNTER] = asyncio.create_task(_counter(app))
+        if verdict_port:
+            runner = web.AppRunner(verdict_app(sensor), access_log=None)
+            await runner.setup()
+            await web.TCPSite(runner, verdict_host, verdict_port).start()
+            app[VERDICT_RUNNER] = runner
+            log.info("verdict port %s:%d", verdict_host, verdict_port)
 
     async def on_cleanup(app: web.Application) -> None:
         app[HOUSEKEEPING].cancel()
         app[COUNTER].cancel()
+        if VERDICT_RUNNER in app:
+            await app[VERDICT_RUNNER].cleanup()
         sensor.flush_refused()
         if sensor.session:
             await sensor.session.close()
@@ -573,6 +669,6 @@ def make_app(config_path: str | Path) -> web.Application:
     return app
 
 
-def main(config_path: str, host: str, port: int) -> None:
+def main(config_path: str, host: str, port: int, verdict_port: int = 0) -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    web.run_app(make_app(config_path), host=host, port=port, access_log=None)
+    web.run_app(make_app(config_path, verdict_port, host), host=host, port=port, access_log=None)

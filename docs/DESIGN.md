@@ -62,6 +62,16 @@ tunnel / CDN / load balancer ──► agentmirage proxy ──┬─► upstrea
 * **Honeytokens** of every site are checked on every site: loot from one decoy used against
   another service still counts.
 
+## Verdict port (`serve --verdict-port`)
+
+The same sensor answers forward-auth questions from nginx `auth_request`, Traefik ForwardAuth or
+Caddy `forward_auth` on a second port. `Forwarded` (proxy.py) rebuilds the original request from
+`X-Forwarded-Uri / -Method / -Host` (or `X-Original-*`), drops the asking proxy's own headers and
+goes through the same `answer()` as a proxied request, with traps off and 200 instead of the
+upstream's response. A question from outside `trusted_proxies` gets 500 rather than scoring the
+proxy itself. Sites without `upstream` or `static` are only judged; on the proxy port they answer
+502. Details and limits: [INTEGRATION.md](INTEGRATION.md).
+
 ## Cloudflare sensor (`edge/`)
 
 * Site Worker (`gateway.js` on a route, `assets-site.js` for static assets) does signature

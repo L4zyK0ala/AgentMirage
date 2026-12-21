@@ -4,6 +4,7 @@ Scenarios
   tunnel          Docker, next to a tunnel/connector container (Cloudflare Tunnel,
                   ngrok, Tailscale Funnel...) that already reaches your apps
   reverse-proxy   Docker, behind your own nginx / Caddy / HAProxy / load balancer
+  forward-auth    Docker, asked by nginx auth_request / Traefik / Caddy; traffic stays where it is
   workers         Cloudflare Workers sensor (no server of your own)
   replay          analyse existing access logs only; nothing is installed
   waf-export      write rules for ModSecurity/Coraza, nginx/OpenResty, other WAFs
@@ -30,8 +31,11 @@ from . import __version__, catalog, env
 from .i18n import lang, set_lang, t
 from .netutil import CLIENT_IP_HEADERS
 
-SCENARIOS = ["tunnel", "reverse-proxy", "workers", "replay", "waf-export"]
-DEFAULT_IMAGE = "agentmirage:" + __version__
+SCENARIOS = ["tunnel", "reverse-proxy", "forward-auth", "workers", "replay", "waf-export"]
+FRONTS = ["nginx", "traefik", "caddy"]
+VERDICT_PORT = 8081
+DEFAULT_IMAGE = "agentmirage:" + __version__                         # built from this source tree
+PUBLISHED_IMAGE = "ghcr.io/l4zyk0ala/agentmirage:v" + __version__     # the release workflow's image
 
 
 # ------------------------------------------------------------------ prompting
@@ -112,6 +116,8 @@ def collect(a: Asker, scenario: str | None = None) -> dict[str, Any]:
     ans["scenario"] = scenario or a.choose(t("Where will AgentMirage run?", "AgentMirage nerede çalışacak?"), [
         ("tunnel", t("Docker, beside a tunnel container (Cloudflare Tunnel...)", "Docker, bir tünel konteynerinin yanında (Cloudflare Tunnel...)")),
         ("reverse-proxy", t("Docker, behind your nginx / Caddy / HAProxy / LB", "Docker, kendi nginx / Caddy / HAProxy / LB'nizin arkasında")),
+        ("forward-auth", t("Docker, asked by your nginx / Traefik / Caddy (traffic stays where it is)",
+                           "Docker, nginx / Traefik / Caddy'niz sorar (trafik yerinde kalır)")),
         ("workers", t("Cloudflare Workers, no server needed", "Cloudflare Workers, sunucu gerekmez")),
         ("replay", t("Only analyse existing access logs (zero risk)", "Yalnızca mevcut erişim loglarını incele (risk yok)")),
         ("waf-export", t("Export rules for ModSecurity / nginx / another WAF", "ModSecurity / nginx / başka bir WAF için kural üret")),
@@ -121,7 +127,7 @@ def collect(a: Asker, scenario: str | None = None) -> dict[str, Any]:
         return _collect_replay(a, ans)
     if s == "waf-export":
         return _collect_export(a, ans)
-    ans["sites"] = _collect_sites(a, docker=s != "workers")
+    ans["sites"] = _collect_sites(a, docker=s not in ("workers", "forward-auth"))
     if s == "workers":
         return ans
     ans["mode"] = a.choose(t("Start in which mode?", "Hangi modda başlasın?"), [
@@ -141,6 +147,25 @@ def collect(a: Asker, scenario: str | None = None) -> dict[str, Any]:
                                   "AgentMirage'un o ağdaki sabit adresi (boş = otomatik)"), "-",
                                 lambda v: None if v == "-" else _cidrs(v))
         ans["alias"] = a.ask(t("Name the tunnel will use to reach AgentMirage", "Tünelin AgentMirage'a ulaşacağı ad"), "agentmirage")
+    elif s == "forward-auth":
+        ans["front"] = a.choose(t("Which proxy will ask AgentMirage?", "AgentMirage'a hangi proxy soracak?"), [
+            ("nginx", "nginx / OpenResty (auth_request)"), ("traefik", "Traefik (ForwardAuth)"),
+            ("caddy", "Caddy (forward_auth)")], "nginx")
+        net = a.ask(t("Docker network your proxy container is on (- if the proxy runs on the host)",
+                      "Proxy konteynerinizin bağlı olduğu Docker ağı (proxy makinenin kendisindeyse -)"), "-")
+        if net != "-":
+            ans["network"] = net
+        else:
+            ans["listen"] = a.ask(t("Where should the verdict port listen?", "Karar portu nerede dinlesin?"),
+                                  f"127.0.0.1:{VERDICT_PORT}", _bind)
+        ans["client_ip_header"] = a.choose(t("Which header carries the visitor's IP?", "Ziyaretçi IP'si hangi başlıkta geliyor?"), [
+            ("x-forwarded-for", t("set by the proxy (the usual case)", "proxy'nin eklediği (olağan durum)")),
+            ("cf-connecting-ip", t("Cloudflare in front of the proxy", "proxy'nin önünde Cloudflare var")),
+            ("x-real-ip", "nginx real_ip / OpenResty"),
+        ], "x-forwarded-for")
+        ans["trusted"] = _split(a.ask(t("Addresses your proxy asks from (CIDR, comma-separated)",
+                                        "Proxy'nizin soracağı adresler (CIDR, virgülle)"),
+                                      "172.16.0.0/12,127.0.0.1/32", _cidrs))
     else:
         ans["listen"] = a.ask(t("Where should AgentMirage listen for your proxy?", "AgentMirage sizin proxy'niz için nerede dinlesin?"),
                               "127.0.0.1:8080", _bind)
@@ -159,7 +184,7 @@ def collect(a: Asker, scenario: str | None = None) -> dict[str, Any]:
     ans["allow"] = [] if allow == "-" else _split(allow)
     if not (catalog.ROOT / "Dockerfile").exists():
         ans["image"] = a.ask(t("Container image to run (from the project's releases)",
-                               "Çalıştırılacak konteyner imajı (projenin sürümlerinden)"), env("IMAGE", ""))
+                               "Çalıştırılacak konteyner imajı (projenin sürümlerinden)"), env("IMAGE", PUBLISHED_IMAGE))
     ans["admin_bind"] = a.ask(t("Admin page address (keep it off the internet)", "Yönetim sayfası adresi (internete açmayın)"),
                               "127.0.0.1:8140", _bind)
     ans["telegram"] = a.yes(t("Send a daily digest to Telegram?", "Günlük özet Telegram'a gitsin mi?"), False)
@@ -241,7 +266,7 @@ def _site_config(s: dict[str, Any], static_mount: str | None) -> dict[str, Any]:
         out["upstream"] = s["upstream"]
         if not s.get("inject_comment", True):
             out["inject_comment"] = False
-    else:
+    elif static_mount:
         out["static"] = static_mount
     out["disable"] = []
     return out
@@ -300,16 +325,15 @@ def _build_docker(ans: dict[str, Any], out: Path, repo: Path) -> dict[Path, str]
         + yaml.safe_dump(cfg, sort_keys=False, allow_unicode=True)
     )
     from_source = (repo / "Dockerfile").exists()
-    image = ans.get("image") or (DEFAULT_IMAGE if from_source else None)
-    if not image:
-        raise ValueError("installed without the source tree: set `image` (e.g. ghcr.io/<owner>/agentmirage:<version>)")
+    image = ans.get("image") or env("IMAGE") or (DEFAULT_IMAGE if from_source else PUBLISHED_IMAGE)
     # Relative when the output sits inside the repository (portable), absolute otherwise.
     rel_repo = os.path.relpath(repo, out) if out.is_relative_to(repo) else str(repo)
     proxy: dict[str, Any] = {
         "<<": "*hardening",
         **({"build": {"context": rel_repo, "dockerfile": "Dockerfile"}} if from_source else {}),
         "image": image,
-        "command": ["python", "-m", "agentmirage", "serve", "--config", "/etc/agentmirage/agentmirage.yaml", "--port", "8080"],
+        "command": ["python", "-m", "agentmirage", "serve", "--config", "/etc/agentmirage/agentmirage.yaml", "--port", "8080",
+                    *(["--verdict-port", str(VERDICT_PORT)] if s == "forward-auth" else [])],
         "environment": {
             "AGENTMIRAGE_TRAP_SEED": "${AGENTMIRAGE_TRAP_SEED:?set AGENTMIRAGE_TRAP_SEED in .env}",
             "AGENTMIRAGE_MODE": "${AGENTMIRAGE_MODE:-observe}",
@@ -318,7 +342,8 @@ def _build_docker(ans: dict[str, Any], out: Path, repo: Path) -> dict[Path, str]
         "volumes": ["./agentmirage.yaml:/etc/agentmirage/agentmirage.yaml:ro", *volumes_static, "agentmiragedata:/data"],
         "tmpfs": ["/tmp"],
         "healthcheck": {
-            "test": ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=3)"],
+            "test": ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen("
+                     f"'http://127.0.0.1:{VERDICT_PORT if s == 'forward-auth' else 8080}/healthz', timeout=3)"],
             "interval": "30s", "timeout": "5s", "retries": 3},
         "deploy": {"resources": {"limits": {"cpus": "1", "memory": "384m"}}},
     }
@@ -329,6 +354,13 @@ def _build_docker(ans: dict[str, Any], out: Path, repo: Path) -> dict[Path, str]
             net["ipv4_address"] = ans["proxy_ip"].split("/")[0]
         proxy["networks"] = {"tunnel": net}
         networks["tunnel"] = {"external": True, "name": ans["network"]}
+    elif s == "forward-auth" and ans.get("network"):
+        proxy["networks"] = {"front": {"aliases": ["agentmirage"]}}
+        networks["front"] = {"external": True, "name": ans["network"]}
+    elif s == "forward-auth":
+        proxy["networks"] = ["proxynet"]
+        proxy["ports"] = [_port(ans["listen"], VERDICT_PORT)]
+        networks["proxynet"] = {}
     else:
         proxy["networks"] = ["proxynet"]
         proxy["ports"] = [_port(ans["listen"], 8080)]
@@ -359,17 +391,83 @@ def _build_docker(ans: dict[str, Any], out: Path, repo: Path) -> dict[Path, str]
         "  restart: unless-stopped\n  logging: {driver: json-file, options: {max-size: \"10m\", max-file: \"3\"}}\n"
         + body
     )
-    env = (
+    env_text = (
         "# Secrets for AgentMirage. Keep this file private (chmod 600) and out of git.\n"
         f"AGENTMIRAGE_TRAP_SEED={secrets.token_hex(24)}\n"
         f"AGENTMIRAGE_MODE={ans.get('mode', 'observe')}\n"
         "TELEGRAM_BOT_TOKEN=\nTELEGRAM_CHAT_ID=\n"
     )
-    files = {out / "agentmirage.yaml": agentmirage_yaml, out / "docker-compose.yml": compose_text, out / ".env": env,
+    files = {out / "agentmirage.yaml": agentmirage_yaml, out / "docker-compose.yml": compose_text, out / ".env": env_text,
              out / "NEXT-STEPS.md": _steps_docker(ans)}
     if s == "reverse-proxy":
         files[out / "nginx-agentmirage.conf"] = _nginx_snippet(ans)
+    if s == "forward-auth":
+        name, body = _verdict_snippet(ans)
+        files[out / name] = body
     return files
+
+
+def verdict_address(ans: dict[str, Any]) -> str:
+    """host:port the asking proxy uses for the verdict port."""
+    if ans.get("network"):
+        return f"agentmirage:{VERDICT_PORT}"
+    host, _, port = ans["listen"].rpartition(":")
+    return f"{'127.0.0.1' if host in ('0.0.0.0', '') else host}:{port}"
+
+
+def _verdict_snippet(ans: dict[str, Any]) -> tuple[str, str]:
+    front = ans.get("front", "nginx")
+    if front not in FRONTS:
+        raise ValueError(f"unknown front proxy {front!r}")
+    addr = verdict_address(ans)
+    if front == "nginx":
+        return "nginx-agentmirage-verdict.conf", f"""# AgentMirage verdict for nginx (auth_request). Most nginx packages include the module;
+# check with: nginx -V 2>&1 | grep -o with-http_auth_request_module
+#
+# 1. Put this location into each server {{}} block of the protected sites.
+location = /_agentmirage_verdict {{
+    internal;
+    proxy_pass http://{addr}/verdict;
+    proxy_pass_request_body off;
+    proxy_set_header Content-Length "";
+    proxy_set_header X-Forwarded-Method $request_method;
+    proxy_set_header X-Forwarded-Uri $request_uri;
+    proxy_set_header X-Forwarded-Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_connect_timeout 2s;
+    proxy_read_timeout 5s;
+}}
+
+# 2. Add this line to the locations to judge (in location / it covers the whole site):
+#
+#     auth_request /_agentmirage_verdict;
+#
+# If AgentMirage does not answer, nginx answers 500: keep the container running.
+"""
+    if front == "traefik":
+        return "traefik-agentmirage.yml", f"""# AgentMirage verdict for Traefik (ForwardAuth), for the file provider.
+# Attach the middleware to the routers of the protected sites:
+#   file provider:  middlewares: [agentmirage]
+#   Docker labels:  traefik.http.routers.<router>.middlewares=agentmirage@file
+http:
+  middlewares:
+    agentmirage:
+      forwardAuth:
+        address: "http://{addr}/verdict"
+"""
+    return "Caddyfile-agentmirage", f"""# AgentMirage verdict for Caddy (forward_auth). Put this snippet at the top of your Caddyfile
+# and import it in each protected site, before reverse_proxy / file_server:
+#
+#   example.com {{
+#       import agentmirage
+#       reverse_proxy app:3000
+#   }}
+(agentmirage) {{
+    forward_auth {addr} {{
+        uri /verdict
+    }}
+}}
+"""
 
 
 def _port(bind: str, container: int) -> str:
@@ -378,6 +476,9 @@ def _port(bind: str, container: int) -> str:
 
 
 def _build_workers(ans: dict[str, Any], out: Path, repo: Path) -> dict[Path, str]:
+    if not (repo / "edge" / "src" / "core.js").exists():
+        raise ValueError(t("the workers scenario deploys the JavaScript in edge/: run it from a clone of the repository",
+                           "workers senaryosu edge/ içindeki JavaScript'i yükler: deponun bir kopyasından çalıştırın"))
     src = os.path.relpath(repo / "edge" / "src", out / "workers")
     mig = os.path.relpath(repo / "edge" / "migrations", out / "workers")
     files: dict[Path, str] = {}
@@ -461,6 +562,24 @@ def _steps_docker(ans: dict[str, Any]) -> str:
               "docker compose -f docker-compose.yml --env-file .env ps", "```", "",
               t(f"   The admin page answers on http://{admin}. Keep it off the internet.",
                 f"   Yönetim sayfası http://{admin} adresinde. İnternete açmayın."), ""]
+    if s == "forward-auth":
+        name, _ = _verdict_snippet(ans)
+        lines += [t(f"2. Add `{name}` to your {ans.get('front', 'nginx')} configuration for {hosts} and reload it. "
+                    "Your proxy keeps carrying the traffic; it asks AgentMirage first and gets 200 (pass) or 403.",
+                    f"2. `{name}` dosyasını {hosts} için {ans.get('front', 'nginx')} ayarlarınıza ekleyip yeniden yükleyin. "
+                    "Trafiği proxy'niz taşımaya devam eder; önce AgentMirage'a sorar, 200 (geç) ya da 403 alır."), "",
+                  t("3. Check it: a request with User-Agent `sqlmap/1.8` must show up in the console. "
+                    "Verdict mode has no traps and cannot see response codes; see docs/INTEGRATION.md.",
+                    "3. Deneyin: User-Agent'ı `sqlmap/1.8` olan bir istek ekranda görünmeli. "
+                    "Karar modunda tuzak yoktur ve yanıt kodları görülmez; bkz. docs/INTEGRATION.md."), "",
+                  t("4. Watch the console for a week in observe mode. Then set AGENTMIRAGE_MODE=block in .env and run step 1 again.",
+                    "4. Bir hafta izleme modunda ekranı takip edin. Sonra .env içinde AGENTMIRAGE_MODE=block yapıp 1. adımı tekrarlayın."), "",
+                  t("Rollback: remove the auth line / middleware / import and reload the proxy.",
+                    "Geri alma: auth satırını / middleware'i / import'u kaldırıp proxy'yi yeniden yükleyin."), ""]
+        if ans.get("telegram"):
+            lines += [t("Telegram: fill TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in .env (digest at 09:00 UTC+3).",
+                        "Telegram: .env içinde TELEGRAM_BOT_TOKEN ve TELEGRAM_CHAT_ID doldurun (özet 09:00 TRT)."), ""]
+        return "\n".join(lines)
     if s == "tunnel":
         alias = ans.get("alias") or "agentmirage"
         lines += [t(f"2. In your tunnel's settings, point {hosts} at `http://{alias}:8080` instead of the apps.",
@@ -546,7 +665,11 @@ def main(argv_out: str, answers_path: str | None, save_answers: str | None, forc
     except (KeyboardInterrupt, EOFError):
         print("\n" + t("Stopped; nothing was written.", "Durduruldu; hiçbir şey yazılmadı."))
         return 130
-    files = build(ans, out, repo)
+    try:
+        files = build(ans, out, repo)
+    except (ValueError, KeyError) as exc:
+        print(t(f"Cannot write the files: {exc}", f"Dosyalar yazılamadı: {exc}"))
+        return 2
     try:
         written = write(files, force)
     except FileExistsError as exc:

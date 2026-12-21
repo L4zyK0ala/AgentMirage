@@ -3,7 +3,7 @@
     agentmirage setup                 interactive setup wizard (scenarios)
     agentmirage replay LOG...         score existing access logs offline
     agentmirage export FORMAT         rules for ModSecurity/Coraza, nginx, other WAFs
-    agentmirage serve / admin         the sensor and its console (used by the containers)
+    agentmirage serve / admin         the sensor (proxy, and verdict port for forward-auth) and its console
     agentmirage match / check / compile / digest   development and maintenance
 """
 
@@ -26,7 +26,7 @@ def main(argv: list[str] | None = None) -> int:
 
     st = sub.add_parser("setup", help="interactive setup wizard")
     st.add_argument("--out", default="deploy", help="folder for the generated files (default: deploy)")
-    st.add_argument("--scenario", choices=["tunnel", "reverse-proxy", "workers", "replay", "waf-export"])
+    st.add_argument("--scenario", choices=["tunnel", "reverse-proxy", "forward-auth", "workers", "replay", "waf-export"])
     st.add_argument("--answers", help="answers file (YAML) instead of questions")
     st.add_argument("--save-answers", help="also write the answers to this file")
     st.add_argument("--force", action="store_true", help="overwrite existing files")
@@ -51,6 +51,8 @@ def main(argv: list[str] | None = None) -> int:
     sv.add_argument("--config", default="/etc/agentmirage/agentmirage.yaml")
     sv.add_argument("--host", default="0.0.0.0")
     sv.add_argument("--port", type=int, default=8080)
+    sv.add_argument("--verdict-port", type=int, default=int(env("VERDICT_PORT", "0") or 0),
+                    help="also answer forward-auth questions (nginx auth_request, Traefik, Caddy) on this port; 0 = off")
     ad = sub.add_parser("admin", help="run the SOC console and send the Telegram messages")
     ad.add_argument("--db", default="/data/agentmirage.sqlite3")
     ad.add_argument("--host", default="0.0.0.0")
@@ -96,7 +98,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.cmd == "serve":
         from .proxy import main as serve
-        serve(args.config, args.host, args.port)
+        serve(args.config, args.host, args.port, args.verdict_port)
         return 0
     if args.cmd == "admin":
         from .admin import main as admin
@@ -138,7 +140,9 @@ def main(argv: list[str] | None = None) -> int:
         failures = check_vectors(rules, vec)
         for f in failures:
             print(f"FAIL {f}")
-        if not catalog.generated_is_current(cat, vec):
+        if not catalog.GENERATED_DIR.parent.is_dir():
+            print("generated files: not checked (installed without the source tree)")
+        elif not catalog.generated_is_current(cat, vec):
             print("FAIL generated files are stale: run `python -m agentmirage compile`")
             failures.append("stale")
         n = len(vec["vectors"])
