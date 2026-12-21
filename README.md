@@ -29,9 +29,9 @@ console shows who is playing right now, for how long, and whether a script or a 
 
 ![Game trap page with one agent playing live and four players over the week](docs/img/game.png)
 
-**Events.** Every scored request with its result (blocked, passed, trapped), severity and the rules it hit.
+**Events.** Full-text search across path, User-Agent, IP, rule and site, quick-filter presets, method/status filters, and one-click CSV/JSONL export.
 
-![Event log with blocked framework, scanner and probe requests](docs/img/events.png)
+![Event log with search bar, quick filters, CSV/JSONL export and blocked framework, scanner and probe requests](docs/img/events.png)
 
 **One client.** A HexStrike agent: refused at the first request, then trapped by the game.
 
@@ -168,24 +168,43 @@ Check one client: `agentmirage crawlers --check "<User-Agent>" <IP>`.
 
 ## The console
 
-`agentmirage admin` serves the console: an overview with a world map of where scored clients
-come from, events you can filter, one page per client, rules, bots, proposals and settings. It is also
-where you change things, without a restart: block or observe mode, the allow list, blocking an
-address by hand or resetting its score, turning rules off per site, the bot policy per site and
-which crawlers pass. The changes go to `settings.json` next to the database, the proxy applies
-them within 15 seconds, and each one is kept in a history with the time and the address it came
-from. The config file stays the starting point.
+`agentmirage admin` serves the WAF console: an overview with a world map of where scored clients
+come from, a searchable event log with quick filters and one-click **CSV / JSONL export**, one page
+per client, rules, bots, proposals, the game trap and settings. It is also where you change things
+without a restart: block or observe mode, the allow list, blocking an address by hand or resetting
+its score, turning rules off per site, the bot policy per site, which crawlers pass, and **real-time
+Syslog / SIEM export**. Changes go to `settings.json` next to the database, the proxy applies them
+within 15 seconds, and each one is kept in a history with the time and the address it came from.
+The config file stays the starting point.
 
-There is no login. Bind the console to a private address only (home LAN or VPN). It accepts a
-change only from its own page (same Origin, a per-process form token) and answers only to an IP
-address or `localhost` as Host, so a web page you visit cannot change settings or read the
-console through DNS rebinding. If you reach it by a name, list it in
-`AGENTMIRAGE_CONSOLE_HOSTS`. No JavaScript, strict CSP, every logged value escaped. Telegram
-can get one message a day at 09:00 (UTC+3) with the statistics of the day before, and one when an
+Bind the console to a private address (home LAN or VPN). For shared networks, set
+`AGENTMIRAGE_ADMIN_TOKEN` to require HTTP Basic Auth or a Bearer token (except `/healthz`). It
+accepts a change only from its own page (same Origin, a per-process form token) and answers only to
+an IP address or `localhost` as Host, so a web page you visit cannot change settings or read the
+console through DNS rebinding. If you reach it by a name, list it in `AGENTMIRAGE_CONSOLE_HOSTS`.
+No JavaScript, strict CSP, every logged value escaped. Set `AGENTMIRAGE_TZ` (IANA name such as
+`UTC` or `Europe/Berlin`, or `UTC±HH`, default `UTC+3`) to control the console clock and daily
+rollover.
+
+Telegram can get one message a day at 09:00 with the statistics of the day before, and one when an
 agent starts playing the game trap (at most one per address and five in 24 hours). Those messages
 contain client addresses and User-Agents.
 
 The map uses country outlines from Natural Earth (public domain; `tools/build_worldmap.py`).
+
+## SIEM, Syslog and firewall feeds
+
+* **Real-time Syslog export:** stream every scored WAF event over **UDP** or **TCP** in **CEF**,
+  **RFC 5424** or **JSON** format to Splunk, Wazuh, Graylog, QRadar, ELK or rsyslog. Configure it
+  live from **Settings & SIEM** (including a *Send test event* button), in YAML (`syslog:`), or via
+  `AGENTMIRAGE_SYSLOG_HOST`, `AGENTMIRAGE_SYSLOG_PORT`, `AGENTMIRAGE_SYSLOG_PROTO`,
+  `AGENTMIRAGE_SYSLOG_FORMAT` and `AGENTMIRAGE_SYSLOG_MIN_LEVEL`.
+* **Blocked IP feeds:** the console serves active global blocks at `/feed/blocked.txt` (FortiGate,
+  Palo Alto EDL, pfSense/OPNsense, HAProxy), `/feed/blocked.nginx` (`geo` include) and
+  `/feed/blocked.json` (AWS WAF / Cloudflare scripts), optionally protected with
+  `AGENTMIRAGE_FEED_TOKEN`.
+* **OWASP coverage:** see [docs/OWASP.md](docs/OWASP.md) for the rule mapping to OWASP Top 10:2025,
+  API Security Top 10:2023 and Automated Threats (OAT).
 
 ## Keeping up with new frameworks
 

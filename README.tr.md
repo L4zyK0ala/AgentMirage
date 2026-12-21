@@ -31,10 +31,9 @@ seçtiğini gösterir.
 
 ![Oyun tuzağı sayfası: canlı oynayan bir ajan ve hafta boyunca dört oyuncu](docs/img/game.png)
 
-**Olaylar.** Puan alan her istek; sonucu (engellendi, geçti, tuzağa düştü), önem düzeyi ve tetiklediği
-kurallarla.
+**Olaylar.** Yol, User-Agent, IP, kural ve site üzerinde tam metin arama, hızlı süzgeçler, metot/durum filtreleri ve tek tıkla CSV/JSONL dışa aktarımı.
 
-![Engellenen çerçeve, tarayıcı ve yoklama isteklerini gösteren olay kaydı](docs/img/events.png)
+![Arama çubuğu, hızlı süzgeçler, CSV/JSONL dışa aktarımı ve engellenen istekleri gösteren WAF olay kaydı](docs/img/events.png)
 
 **Tek istemci.** Bir HexStrike ajanı: ilk isteğinde reddedildi, sonra oyun tuzağına düştü.
 
@@ -175,27 +174,42 @@ Tek bir istemciyi denemek için: `agentmirage crawlers --check "<User-Agent>" <I
 
 ## Ekran
 
-`agentmirage admin` paneli sunar. Panelde şunlar var:
+`agentmirage admin` WAF konsolunu sunar. Konsolda şunlar var:
 - puan alan istemcilerin nereden geldiğini gösteren dünya haritalı bir genel bakış,
-- süzülebilen olaylar,
+- tam metin arama, hızlı süzgeçler ve **CSV / JSONL dışa aktarımı** sunan olay günlüğü,
 - her istemci için ayrı bir sayfa,
-- kurallar, botlar, öneriler ve ayarlar.
+- kurallar, botlar, öneriler, oyun tuzağı ve ayarlar.
 
 Panelden yeniden başlatma gerekmeden şunlar değiştirilebilir:
 - engelleme ya da izleme modu,
 - izin listesi,
 - bir adresi elle engellemek ya da puanını sıfırlamak,
 - kuralları site başına kapatmak,
-- site başına bot politikası,
-- hangi tarayıcıların geçeceği.
+- site başına bot politikası ve hangi tarayıcıların geçeceği,
+- **gerçek zamanlı Syslog / SIEM dışa aktarımı**.
 
 Değişiklikler veritabanının yanındaki `settings.json` dosyasına yazılır ve proxy bunları 15 saniye içinde uygular. Her değişiklik, zamanı ve geldiği adresle birlikte geçmişte tutulur. Yapılandırma dosyası başlangıç noktası olarak kalır.
 
-Panelde oturum açma yok, bu yüzden yalnızca özel bir adrese (ev ağı ya da VPN) bağlayın. Panel değişikliği yalnızca kendi sayfasından kabul eder: aynı Origin başlığı ve süreç başına bir form anahtarı gerekir. Host olarak da yalnızca bir IP adresine ya da `localhost`'a cevap verir. Böylece ziyaret ettiğiniz bir web sayfası ayarları değiştiremez, DNS rebinding ile paneli de okuyamaz. Panele bir alan adıyla ulaşıyorsanız o adı `AGENTMIRAGE_CONSOLE_HOSTS` değişkenine yazın.
+Paneli yalnızca özel bir adrese (ev ağı ya da VPN) bağlayın; paylaşımlı ağlarda `AGENTMIRAGE_ADMIN_TOKEN` tanımlayarak HTTP Basic Auth veya Bearer token zorunlu kılabilirsiniz (`/healthz` hariç). Panel değişikliği yalnızca kendi sayfasından kabul eder: aynı Origin başlığı ve süreç başına bir form anahtarı gerekir. Host olarak da yalnızca bir IP adresine ya da `localhost`'a cevap verir; alan adıyla ulaşıyorsanız `AGENTMIRAGE_CONSOLE_HOSTS` değişkenine yazın. Saat dilimi varsayılan olarak `UTC+3`'tür ve `AGENTMIRAGE_TZ` (ör. `UTC`, `Europe/Istanbul`) ile değiştirilebilir.
 
 Panelde JavaScript yok, CSP katı ve kaydedilen her değer kaçışlanıyor. Telegram'a her gün 09:00'da bir önceki günün istatistikleri, bir ajan oyun tuzağında oynamaya başlayınca da bir mesaj gidebilir (24 saatte adres başına en fazla bir, toplam beş). Bu mesajlarda istemci adresleri ve User-Agent'lar yer alır.
 
 Haritadaki ülke sınırları Natural Earth'ten (public domain, `tools/build_worldmap.py`).
+
+## SIEM, Syslog ve güvenlik duvarı akışları
+
+* **Gerçek zamanlı Syslog dışa aktarımı:** puan alan her WAF olayını **UDP** veya **TCP** üzerinden
+  **CEF**, **RFC 5424** ya da **JSON** biçiminde Splunk, Wazuh, Graylog, QRadar, ELK veya rsyslog'a
+  aktarır. Doğrudan **Ayarlar ve SIEM** sayfasından (*Test olayı gönder* düğmesiyle birlikte), YAML
+  (`syslog:`) üzerinden ya da `AGENTMIRAGE_SYSLOG_HOST`, `AGENTMIRAGE_SYSLOG_PORT`,
+  `AGENTMIRAGE_SYSLOG_PROTO`, `AGENTMIRAGE_SYSLOG_FORMAT` ve `AGENTMIRAGE_SYSLOG_MIN_LEVEL` ortam
+  değişkenleriyle yapılandırılabilir.
+* **Engelli IP akışları:** konsol küresel olarak engellenen adresleri `/feed/blocked.txt` (FortiGate,
+  Palo Alto EDL, pfSense/OPNsense, HAProxy), `/feed/blocked.nginx` (`geo` dosyası) ve
+  `/feed/blocked.json` (AWS WAF / Cloudflare betikleri) uç noktalarından sunar; isteğe bağlı olarak
+  `AGENTMIRAGE_FEED_TOKEN` ile korunabilir.
+* **OWASP kapsamı:** kuralların OWASP Top 10:2025, API Security Top 10:2023 ve Automated Threats
+  (OAT) eşleştirmesi için [docs/OWASP.md](docs/OWASP.md) dosyasına bakın.
 
 ## Yeni çatıları takip etmek
 
