@@ -13,6 +13,12 @@ stop them.
 > Status: 0.1.0, early. Runs in production in front of a few small sites. Expect the
 > rule catalog to change often.
 
+> **How this was built.** Most of the code, rules and documentation were written by an AI
+> coding assistant (Anthropic's Claude) working under the maintainer's direction. The maintainer
+> chose what to build, runs it in production and checks the results. Every rule cites a public
+> source and must pass the shared test vectors in both engines, but treat the catalog as a
+> starting point: run it over your own logs (`replay`) and in observe mode before you block.
+
 ## What it does
 
 Every request gets points from three layers; points add up per client IP and halve every
@@ -184,7 +190,8 @@ python -m agentmirage match --ua 'HexStrike-HTTP-Framework/1.0' --path /login
   After editing it run `make compile`.
 - `agentmirage/rules/test_vectors.yaml` holds shared vectors. The Python engine and the JavaScript
   port (`edge/src/engine.js`) must both pass every one.
-- New indicators are welcome as pull requests with their public source.
+- New indicators are welcome as pull requests with their public source; see
+  [CONTRIBUTING.md](CONTRIBUTING.md).
 
 See [docs/DESIGN.md](docs/DESIGN.md) for the architecture and [SECURITY.md](SECURITY.md)
 for reporting vulnerabilities.

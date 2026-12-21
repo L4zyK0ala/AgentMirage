@@ -1,0 +1,22 @@
+name: False positive
+description: An honest client was scored or refused
+labels: [false-positive]
+body:
+  - type: input
+    id: rule
+    attributes: {label: Rule id, placeholder: "e.g. behavior.path_spray"}
+    validations: {required: true}
+  - type: textarea
+    id: request
+    attributes:
+      label: Request
+      description: Path and User-Agent as shown in the console. Remove addresses and anything personal.
+      render: text
+    validations: {required: true}
+  - type: textarea
+    id: client
+    attributes: {label: What the client really was}
+    validations: {required: true}
+  - type: input
+    id: version
+    attributes: {label: AgentMirage version, placeholder: "0.1.0"}

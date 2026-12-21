@@ -13,6 +13,13 @@ ve onları durdurmanın bir yolunu verir.
 > Durum: 0.1.0, erken aşama. Birkaç küçük sitenin önünde canlıda çalışıyor. Kural kataloğu
 > sık değişecek.
 
+> **Nasıl yapıldı.** Kodun, kuralların ve belgelerin çoğunu, projenin sahibinin yönlendirmesiyle
+> bir yapay zekâ kodlama asistanı (Anthropic'in Claude'u) yazdı. Neyin yapılacağına proje sahibi
+> karar verdi; sistemi canlıda o çalıştırıyor ve sonuçları o kontrol ediyor. Her kural kamuya açık
+> bir kaynak gösterir ve iki motorda da ortak test vektörlerini geçmek zorundadır. Yine de kataloğu
+> bir başlangıç noktası sayın: engellemeden önce kendi loglarınızda (`replay`) ve izleme modunda
+> deneyin.
+
 ## Ne yapar
 
 Her istek üç katmandan puan alır. Puanlar istemci IP'si başına toplanır ve 6 saatte yarıya
