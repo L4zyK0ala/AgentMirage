@@ -1,10 +1,12 @@
 import json
+import os
 import re
 import tempfile
 import textwrap
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 from urllib.parse import parse_qs, urlparse
 
 from aiohttp.test_utils import AioHTTPTestCase
@@ -265,3 +267,109 @@ class ProposalsPage(Console):
         ev = await (await self.get("/events?rule=feed.*")).text()
         self.assertEqual(ev.count(">203.0.113.5<"), 2)
         self.assertNotIn("198.51.100.7</a>", ev)                            # the probe event is not a feed hit
+
+
+class Feed(Console):
+    async def get_application(self):
+        app = await super().get_application()
+        from agentmirage import blocklist
+        doc = blocklist.collect([], {"198.51.100.9": time.time() + 3600}, ["manual"], time.time(), "block", lambda ip: False)
+        blocklist.write(Path(self.db).parent / blocklist.FILE_NAME, doc)
+        return app
+
+    async def test_formats(self):
+        r = await self.get("/feed/blocked.txt")
+        self.assertEqual(r.status, 200)
+        self.assertIn("198.51.100.9\n", await r.text())
+        self.assertIn("198.51.100.9 1;", await (await self.get("/feed/blocked.nginx")).text())
+        self.assertEqual((await (await self.get("/feed/blocked.json")).json())["blocked"][0]["source"], "console")
+        self.assertEqual((await self.get("/feed/blocked.xml")).status, 404)
+
+
+class FeedWithToken(Feed):
+    async def get_application(self):
+        with mock.patch.dict(os.environ, {"AGENTMIRAGE_FEED_TOKEN": "s3cret-token"}):
+            return await super().get_application()
+
+    async def test_formats(self):
+        self.assertEqual((await self.get("/feed/blocked.txt")).status, 401)
+        r = await self.client.get("/feed/blocked.txt", headers={"Host": HOST, "Authorization": "Bearer s3cret-token"})
+        self.assertEqual(r.status, 200)
+        r = await self.client.get("/feed/blocked.txt?token=wrong", headers={"Host": HOST})
+        self.assertEqual(r.status, 401)
+
+
+class AdminAuth(AioHTTPTestCase):
+    async def get_application(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.db = str(Path(self.tmp.name) / "a.sqlite3")
+        connect(self.db).close()
+        with mock.patch.dict(os.environ, {"AGENTMIRAGE_ADMIN_TOKEN": "console-s3cret"}):
+            return admin.make_app(self.db, "observe", background=False)
+
+    async def tearDownAsync(self):
+        await super().tearDownAsync()
+        self.tmp.cleanup()
+
+    async def test_requires_auth_for_console_but_not_healthz(self):
+        import base64
+        r0 = await self.client.get("/", headers={"Host": HOST})
+        self.assertEqual(r0.status, 401)
+        self.assertIn("Basic", r0.headers.get("WWW-Authenticate", ""))
+        self.assertEqual((await self.client.get("/healthz", headers={"Host": HOST})).status, 200)
+        r = await self.client.get("/", headers={"Host": HOST, "Authorization": "Bearer console-s3cret"})
+        self.assertEqual(r.status, 200)
+        basic = base64.b64encode(b"admin:console-s3cret").decode()
+        r2 = await self.client.get("/", headers={"Host": HOST, "Authorization": f"Basic {basic}"})
+        self.assertEqual(r2.status, 200)
+        bad = base64.b64encode(b"admin:wrong").decode()
+        self.assertEqual((await self.client.get("/", headers={"Host": HOST, "Authorization": f"Basic {bad}"})).status, 401)
+
+
+class TimezoneConfig(unittest.TestCase):
+    def test_configurable_tz(self):
+        from agentmirage import local_tz, store, tz_label
+        ts = 1700004000  # 2023-11-14 23:20:00 UTC -> 2023-11-15 in UTC+3, 2023-11-14 in UTC
+        with mock.patch.dict(os.environ, {"AGENTMIRAGE_TZ": "UTC"}):
+            self.assertEqual(tz_label(), "UTC")
+            self.assertEqual(store.day_of(ts), "2023-11-14")
+        with mock.patch.dict(os.environ, {"AGENTMIRAGE_TZ": "UTC+3"}):
+            self.assertEqual(store.day_of(ts), "2023-11-15")
+            self.assertIsNotNone(local_tz())
+
+
+class LogSearchAndSyslogSettings(Console):
+    async def test_search_export_and_syslog_settings(self):
+        # Full-text search on /events
+        r = await self.get("/events?q=admin_panels&status=4xx&method=GET")
+        self.assertEqual(r.status, 200)
+        body = await r.text()
+        self.assertIn("198.51.100.7", body)
+        r_miss = await self.get("/events?q=nonexistent-xyz-999")
+        self.assertEqual(r_miss.status, 200)
+        self.assertNotIn("198.51.100.7</a>", await r_miss.text())
+
+        # CSV and JSONL export endpoints
+        csv_r = await self.get("/events/export.csv?hours=24&q=admin_panels")
+        self.assertEqual(csv_r.status, 200)
+        self.assertIn("text/csv", csv_r.headers["Content-Type"])
+        self.assertIn("198.51.100.7", await csv_r.text())
+
+        jsonl_r = await self.get("/events/export.jsonl?hours=24&q=admin_panels")
+        self.assertEqual(jsonl_r.status, 200)
+        line = json.loads((await jsonl_r.text()).splitlines()[0])
+        self.assertEqual(line["ip"], "198.51.100.7")
+
+        # Save and disable Syslog from /settings
+        tok = await self.token()
+        r_save = await self.post({"do": "syslog", "host": "10.0.0.99", "port": "1514", "proto": "tcp",
+                                  "fmt": "cef", "min_level": "suspect", "token": tok, "back": "/settings"})
+        self.assertEqual(r_save.status, 303)
+        self.assertEqual(self.stored()["syslog"]["host"], "10.0.0.99")
+        self.assertEqual(self.stored()["syslog"]["port"], 1514)
+        self.assertEqual(self.stored()["syslog"]["proto"], "tcp")
+        self.assertIn("10.0.0.99", await (await self.get("/settings")).text())
+
+        r_off = await self.post({"do": "syslog", "value": "off", "token": tok, "back": "/settings"})
+        self.assertEqual(r_off.status, 303)
+        self.assertEqual(self.stored()["syslog"]["host"], "")

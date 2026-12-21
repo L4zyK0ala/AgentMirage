@@ -16,6 +16,7 @@ from agentmirage import console, proxy
 from agentmirage.store import connect, soc, summary, traffic
 
 BROWSER = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36"
+LANG = {"Accept-Language": "tr-TR,tr;q=0.9,en;q=0.8"}     # every real browser sends it (client.spoofed_browser)
 SEED = "test-seed-0123456789abcdef"
 
 
@@ -42,6 +43,8 @@ def make_static(root: Path) -> None:
 class ProxyTests(AioHTTPTestCase):
     mode = "observe"
     bots = "allow"          # the `bots` setting of site "cat"
+    payloads = "score"      # its `payloads` setting
+    payload_exempt: list = []
 
     async def get_application(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -65,10 +68,22 @@ class ProxyTests(AioHTTPTestCase):
         async def up_json(request):
             self.seen_headers = dict(request.headers)
             body = await request.read()
+            self.seen_body = body
             return web.json_response({"ok": True, "len": len(body)})
+
+        async def up_ws(request):
+            ws = web.WebSocketResponse()
+            await ws.prepare(request)
+            async for msg in ws:
+                if msg.type == web.WSMsgType.TEXT:
+                    await ws.send_str("echo:" + msg.data)
+                elif msg.type == web.WSMsgType.BINARY:
+                    await ws.send_bytes(b"bin:" + msg.data)
+            return ws
 
         upstream.router.add_get("/", up_page)
         upstream.router.add_route("*", "/api/{x:.*}", up_json)
+        upstream.router.add_get("/ws", up_ws)
         self.up = TestServer(upstream)
         await self.up.start_server()
 
@@ -82,6 +97,8 @@ class ProxyTests(AioHTTPTestCase):
                 hosts: [cat.test]
                 upstream: http://127.0.0.1:{self.up.port}
                 bots: {self.bots}
+                payloads: {self.payloads}
+                payload_exempt: {json.dumps(self.payload_exempt)}
               blog:
                 hosts: [blog.test]
                 static: {tmp / 'site'}
@@ -103,8 +120,10 @@ class ProxyTests(AioHTTPTestCase):
         await self.up.close()
         self.tmp.cleanup()
 
-    async def req(self, path, host="blog.test", ip="203.0.113.7", ua=BROWSER, method="GET", **kw):
-        headers = {"Host": host, "CF-Connecting-IP": ip, "User-Agent": ua, **kw.pop("headers", {})}
+    async def req(self, path, host="blog.test", ip="203.0.113.7", ua=BROWSER, method="GET", browser=True, **kw):
+        """``browser``: with BROWSER, send what a browser sends; False sends a script that copied its User-Agent."""
+        headers = {"Host": host, "CF-Connecting-IP": ip, "User-Agent": ua,
+                   **(LANG if ua == BROWSER and browser else {}), **kw.pop("headers", {})}
         return await self.client.request(method, path, headers=headers, allow_redirects=False, **kw)
 
     def level(self, ip):
@@ -362,7 +381,7 @@ class VerdictTests(ProxyTests):
         else:                    # Traefik / Caddy: the auth server's own Host, the site in X-Forwarded-Host
             headers = {"X-Forwarded-Host": host, "X-Forwarded-Uri": uri, "X-Forwarded-Method": method,
                        "X-Forwarded-Proto": "https"}
-        headers.update({"CF-Connecting-IP": ip, "User-Agent": ua, **extra})
+        headers.update({"CF-Connecting-IP": ip, "User-Agent": ua, **(LANG if ua == BROWSER else {}), **extra})
         r = await self.http.get(self.judge.make_url("/verdict"), headers=headers)
         return r.status, r.headers.get("X-AgentMirage-Verdict"), await r.text()
 
@@ -679,3 +698,169 @@ class ApprovedMarkers(ProxyTests):
         r = await self.req("/", host="cat.test", ip="198.51.100.82", ua=ua)
         self.assertEqual(r.status, 200)
         self.assertEqual(sensor.extras, [])
+
+
+class SpoofedBrowsers(ProxyTests):
+    """2026-12-21 staging test: dirb passed as MSIE 6, and scripts with Chrome's User-Agent passed as people."""
+    mode = "block"
+    bots = "block"
+
+    async def test_a_script_with_a_browser_user_agent_is_refused_where_bots_are(self):
+        r = await self.req("/admin", host="cat.test", ip="198.51.100.140", browser=False)
+        self.assertEqual(r.status, 403)
+        self.assertEqual((await self.req("/", host="cat.test", ip="198.51.100.141")).status, 200)   # a real browser
+        # on a site that lets bots in it only scores
+        self.assertEqual((await self.req("/", ip="198.51.100.142", browser=False)).status, 200)
+
+    async def test_dirb_is_refused_at_the_first_request(self):
+        r = await self.req("/admin/", host="cat.test", ip="198.51.100.143", ua="Mozilla/4.0 (compatible; MSIE 6.0; Windows NT 5.1)")
+        self.assertEqual(r.status, 403)
+
+    async def test_outlook_fetching_an_image_passes(self):
+        ua = ("Mozilla/4.0 (compatible; MSIE 7.0; Windows NT 10.0; WOW64; Trident/7.0; Microsoft Outlook 16.0.17928; "
+              "ms-office; MSOffice 16)")
+        r = await self.req("/", host="cat.test", ip="198.51.100.144", ua=ua, headers=LANG)
+        self.assertEqual(r.status, 200)
+
+
+class SpoofedBrowserOnAnApi(ProxyTests):
+    mode = "block"
+    bots = "hostile"
+
+    async def test_an_api_client_that_borrows_a_browser_user_agent_passes(self):
+        self.assertEqual((await self.req("/api/x", host="cat.test", ip="198.51.100.145", browser=False)).status, 200)
+
+
+class StrictPayloads(ProxyTests):
+    mode = "block"
+    bots = "hostile"
+    payloads = "refuse"
+    payload_exempt = ["/api/url"]
+
+    async def test_a_payload_is_refused_at_the_first_request(self):
+        ip = "198.51.100.150"
+        self.assertEqual((await self.req("/api/items?id=1%27%20OR%201=1--", host="cat.test", ip=ip)).status, 403)
+        self.assertEqual((await self.req("/api/items?id=1", host="cat.test", ip=ip)).status, 200)       # that request only
+        r = await self.req("/api/x", host="cat.test", ip="198.51.100.151", method="POST",
+                           data='{"__proto__": {"admin": true}}', headers={"Content-Type": "application/json"})
+        self.assertEqual(r.status, 403)
+
+    async def test_exempt_paths_and_other_sites_only_score(self):
+        url = "/api/url?u=http%3A%2F%2Fx.test%2F%3Fq%3D1%27%20or%201%3D1"
+        self.assertEqual((await self.req(url, host="cat.test", ip="198.51.100.152")).status, 200)
+        self.assertEqual((await self.req("/?q=%3Cscript%3Ealert(1)%3C/script%3E", ip="198.51.100.153")).status, 200)
+
+
+class StrictPayloadsObserved(StrictPayloads):
+    mode = "observe"
+
+    async def test_a_payload_is_refused_at_the_first_request(self):
+        self.assertEqual((await self.req("/api/items?id=1%27%20OR%201=1--", host="cat.test", ip="198.51.100.154")).status, 200)
+
+    async def test_exempt_paths_and_other_sites_only_score(self):
+        pass
+
+
+class Blocklist(ProxyTests):
+    mode = "block"
+
+    async def test_blocked_addresses_are_published_without_allowed_and_shared_ones(self):
+        from agentmirage import blocklist
+        sensor = self.app[proxy.SENSOR]
+        await self.req("/", ip="198.51.100.160", ua="HexStrike-HTTP-Framework/1.0")
+        await self.req("/", ip="10.8.0.5", ua="HexStrike-HTTP-Framework/1.0")              # allowed
+        await self.req("/", ip="2a06:98c0:3600::103", ua="HexStrike-HTTP-Framework/1.0")   # shared (Workers)
+        await self.req("/", ip="198.51.100.161")                                            # a visitor
+        sensor.blocks["198.51.100.162"] = 4e9                                               # from the console
+        sensor.write_blocklist()
+        path = Path(self.db).parent / blocklist.FILE_NAME
+        doc = blocklist.load(path)
+        ips = {e["ip"]: e for e in doc["blocked"]}
+        self.assertEqual(set(ips), {"198.51.100.160", "198.51.100.162"})
+        self.assertEqual(ips["198.51.100.160"]["category"], "ai_framework")
+        self.assertEqual(ips["198.51.100.160"]["frameworks"], ["hexstrike"])
+        self.assertEqual(ips["198.51.100.162"]["source"], "console")
+        import time as _t
+        txt = blocklist.render(doc, "txt", _t.time())
+        self.assertIn("198.51.100.160\n", txt)
+        self.assertIn("198.51.100.162 1;", blocklist.render(doc, "nginx", _t.time()))
+        self.assertNotIn("198.51.100.160", blocklist.render({**doc, "mode": "observe"}, "txt", _t.time()))
+        self.assertEqual(blocklist.render(doc, "txt", 5e9).count("\n"), 1)      # all expired: header only
+        mtime = path.stat().st_mtime_ns
+        sensor.write_blocklist()
+        self.assertEqual(path.stat().st_mtime_ns, mtime)                    # unchanged list, no write
+
+
+class ProxyHardening(ProxyTests):
+    mode = "block"
+    payloads = "refuse"
+
+    async def test_chunked_post_body_is_inspected_and_forwarded(self):
+        async def bad_chunks():
+            yield b'{"__pro'
+            yield b'to__": {"admin": true}}'
+
+        r = await self.client.post("/api/x", data=bad_chunks(), headers={
+            "Host": "cat.test", "CF-Connecting-IP": "198.51.100.170",
+            "User-Agent": BROWSER, **LANG, "Content-Type": "application/json",
+        })
+        self.assertEqual(r.status, 403)
+
+        async def ok_small():
+            yield b'{"hello": '
+            yield b'"world"}'
+
+        r2 = await self.client.post("/api/x", data=ok_small(), headers={
+            "Host": "cat.test", "CF-Connecting-IP": "198.51.100.171",
+            "User-Agent": BROWSER, **LANG, "Content-Type": "application/json",
+        })
+        self.assertEqual(r2.status, 200)
+        self.assertEqual(self.seen_body, b'{"hello": "world"}')
+
+        async def ok_large():
+            # Larger than limits["body"] (4096): prefix is inspected, full stream still reaches upstream intact.
+            yield b'{"pad": "'
+            yield b"a" * 6000
+            yield b'"}'
+
+        r3 = await self.client.post("/api/x", data=ok_large(), headers={
+            "Host": "cat.test", "CF-Connecting-IP": "198.51.100.172",
+            "User-Agent": BROWSER, **LANG, "Content-Type": "application/json",
+        })
+        self.assertEqual(r3.status, 200)
+        self.assertEqual((await r3.json())["len"], 6011)
+
+    async def test_websocket_passthrough(self):
+        async with self.client.ws_connect("/ws", headers={
+            "Host": "cat.test", "CF-Connecting-IP": "198.51.100.173", "User-Agent": BROWSER, **LANG,
+        }) as ws:
+            await ws.send_str("ping")
+            self.assertEqual(await ws.receive_str(), "echo:ping")
+            await ws.send_bytes(b"42")
+            self.assertEqual(await ws.receive_bytes(), b"bin:42")
+
+    async def test_accept_encoding_preserved_for_non_html(self):
+        r = await self.req("/api/x", host="cat.test", ip="198.51.100.174",
+                           headers={"Accept": "application/json", "Accept-Encoding": "gzip, br"})
+        self.assertEqual(r.status, 200)
+        self.assertEqual(self.seen_headers.get("Accept-Encoding"), "gzip, br")
+
+        r2 = await self.req("/", host="cat.test", ip="198.51.100.174",
+                            headers={"Accept": "text/html", "Accept-Encoding": "gzip, br"})
+        self.assertEqual(r2.status, 200)
+        self.assertEqual(self.seen_headers.get("Accept-Encoding"), "identity")
+
+    async def test_flush_refused_restores_counters_on_write_error(self):
+        sensor = self.app[proxy.SENSOR]
+        await self.req("/", host="cat.test", ip="198.51.100.175", ua="HexStrike-HTTP-Framework/1.0")
+        self.assertTrue(sensor.refused)
+        with mock.patch.object(sensor.store, "add_refused", side_effect=sqlite3.OperationalError("locked")):
+            sensor.flush_refused()
+        # Refused counts were restored instead of lost.
+        self.assertTrue(sensor.refused)
+        sensor.flush_refused()
+        self.assertEqual(sensor.refused, {})
+
+    def test_ipv6_host_name_helper(self):
+        self.assertEqual(proxy._host_name("[::1]:8080"), "::1")
+        self.assertEqual(proxy._host_name("Cat.Test:443"), "cat.test")

@@ -48,3 +48,13 @@ class Traffic:
         """The counts since the last call, to be added to the table."""
         rows, self.rows = self.rows, {}
         return rows
+
+    def restore(self, rows: dict[Key, list[int]]) -> None:
+        """Merge unsaved counts back after a failed database write."""
+        for key, vals in rows.items():
+            cur = self.rows.get(key)
+            if cur is None:
+                self.rows[key] = list(vals)
+            else:
+                for i, v in enumerate(vals):
+                    cur[i] += v

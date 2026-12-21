@@ -21,8 +21,8 @@ from typing import Any
 
 from aiohttp import ClientError, ClientSession, ClientTimeout
 
-from . import catalog, env, feeds, game, store
-from .console import TRT, cat_label
+from . import catalog, env, feeds, game, local_tz, store
+from .console import cat_label
 from .engine import Rules
 from .game_page import num, pace_text, span
 from .i18n import lang, t
@@ -79,7 +79,7 @@ def save(path: Path, d: dict[str, Any]) -> None:
 # ---------------------------------------------------------------------------------------------- the daily message
 
 def yesterday(now: float) -> dt.date:
-    return dt.datetime.fromtimestamp(now, TRT).date() - dt.timedelta(days=1)
+    return dt.datetime.fromtimestamp(now, local_tz()).date() - dt.timedelta(days=1)
 
 
 def country_name(code: str) -> str:
@@ -177,7 +177,7 @@ async def tick(db_path: str, mode: str, now: float, sender: Any = send) -> None:
         if not ok:
             save(path, st)
         return ok
-    local = dt.datetime.fromtimestamp(now, TRT)
+    local = dt.datetime.fromtimestamp(now, local_tz())
     day = yesterday(now)
     db = store.connect(db_path, readonly=True)
     try:

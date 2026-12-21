@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Any
 
 from .bots import POLICIES
+from .syslog_out import SyslogConfig
 
 FILE_NAME = "settings.json"
 HISTORY = 200
@@ -44,6 +45,7 @@ class Settings:
     previews: bool = True
     game: bool = False
     signatures: list[dict[str, Any]] = field(default_factory=list)
+    syslog: dict[str, Any] = field(default_factory=dict)
     history: list[dict[str, Any]] = field(default_factory=list)
 
     @staticmethod
@@ -140,6 +142,8 @@ def effective(base_mode: str, config: dict[str, Any], s: Settings) -> dict[str, 
             "base_bots": base_bots,
             "disable": list(own["disable"]) if isinstance(own.get("disable"), list) else list(sc.get("disable") or []),
         }
+    base_syslog = SyslogConfig.from_env(SyslogConfig.from_dict(config.get("syslog")))
+    eff_syslog = SyslogConfig.from_dict(s.syslog) if s.syslog else base_syslog
     return {"mode": s.mode if s.mode in ("observe", "block") else base_mode, "base_mode": base_mode,
             "allow_base": [str(x) for x in config.get("allow_ips") or []], "allow_extra": list(s.allow_ips),
-            "sites": sites}
+            "sites": sites, "syslog": eff_syslog.to_dict(), "syslog_enabled": eff_syslog.enabled}

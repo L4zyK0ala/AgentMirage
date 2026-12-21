@@ -21,7 +21,7 @@ ASSET_RE = re.compile(
 # Order matters: the first family whose pattern matches wins.
 UA_FAMILY_RULES: list[tuple[str, re.Pattern[str]]] = [
     ("scanner", re.compile(
-        r"sqlmap|nikto|nmap|gobuster|fuzz faster|nuclei|masscan|zgrab|wpscan|feroxbuster|wfuzz|hexstrike|cyberstrike",
+        r"sqlmap|nikto|nmap|gobuster|fuzz faster|nuclei|masscan|zgrab|wpscan|feroxbuster|wfuzz|hexstrike|cyberstrike|\bdirb\b|skipfish|w3af|arachni|wapiti|commix|xsstrike|dalfox|joomscan|droopescan|nessus",
         re.IGNORECASE | re.ASCII)),
     ("headless", re.compile(r"headlesschrome|phantomjs|puppeteer|playwright", re.IGNORECASE | re.ASCII)),
     ("aws", re.compile(r"aws-sdk|boto3|botocore|aws-cli", re.IGNORECASE | re.ASCII)),
@@ -96,6 +96,8 @@ class Rules:
         self.limits = data["limits"]
         self.scoring = data["scoring"]
         self.hostile = set(data["hostile_rules"])
+        self.block_only = set(data.get("block_rules") or [])
+        self.strict = set(data.get("strict_rules") or [])
         self.shared = data["shared_addresses"]
         self.shared_nets = [(ipaddress.ip_network(n["cidr"]), n["name"]) for n in self.shared["networks"]]
         self.categories: list[str] = data["categories"]
@@ -140,6 +142,14 @@ class Rules:
         """On a site with ``bots: hostile`` or ``block``: an attack tool, or a request no client of the site has a reason to make."""
         return not self.hostile.isdisjoint(hits)
 
+    def is_bot_blocked(self, hits: Iterable[str]) -> bool:
+        """On a site with ``bots: block``: an undeclared bot (it claims to be a browser and is not one)."""
+        return not self.block_only.isdisjoint(hits)
+
+    def is_strict(self, hits: Iterable[str]) -> bool:
+        """On a site with ``payloads: refuse``: an attack payload, refused on the first request."""
+        return not self.strict.isdisjoint(hits)
+
     def is_framework(self, req: Request) -> bool:
         """A request the browser or the site's framework made on its own (prefetch, data fetch)."""
         if self.fw_prefixes and req.path.startswith(self.fw_prefixes):
@@ -156,10 +166,20 @@ class Rules:
         f = features(req, self.limits)
         hits: list[str] = []
         marks: list[str] = []
+        family = ua_family(req.user_agent)
+        names: set[str] | None = None
         for sig, m in self.signatures:
+            if sig.get("ua_families") and family not in sig["ua_families"]:
+                continue
             text = f[sig["field"]]
             op = sig["op"]
-            if op == "regex":
+            if op == "missing_header":
+                # Only when the header names are known: a log line or a bare test request has none, and a real
+                # request always has at least Host.
+                if names is None:
+                    names = set(f["header_names"].split("\n")) - {""}
+                ok = bool(names) and m not in names
+            elif op == "regex":
                 ok = m.search(text) is not None
             else:
                 if sig["ci"]:

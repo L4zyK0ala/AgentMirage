@@ -2,7 +2,7 @@
 
     agentmirage setup                 interactive setup wizard (scenarios)
     agentmirage replay LOG...         score existing access logs offline
-    agentmirage export FORMAT         rules for ModSecurity/Coraza, nginx, other WAFs
+    agentmirage export FORMAT         rules for ModSecurity/Coraza (OWASP CRS), nginx, HAProxy, other WAFs
     agentmirage serve / admin         the sensor (proxy, and verdict port for forward-auth) and its console
     agentmirage match / check / compile / digest   development and maintenance
 """
@@ -42,10 +42,11 @@ def main(argv: list[str] | None = None) -> int:
     rp.add_argument("--top", type=int, default=20)
 
     ex = sub.add_parser("export", help="write rules for other tools")
-    ex.add_argument("format", choices=["modsecurity", "nginx-map", "regex"])
+    ex.add_argument("format", choices=["modsecurity", "nginx-map", "haproxy", "regex", "owasp"])
     ex.add_argument("--min-confidence", choices=["high", "medium", "low"], default="high")
     ex.add_argument("--category", action="append", help="limit to a category (repeatable)")
-    ex.add_argument("--action", choices=["pass", "deny"], default="pass", help="ModSecurity only")
+    ex.add_argument("--action", choices=["pass", "deny", "crs"], default="pass",
+                    help="ModSecurity only; crs = add to the OWASP CRS anomaly score (install as a CRS plugin)")
 
     sv = sub.add_parser("serve", help="run the reverse-proxy sensor")
     sv.add_argument("--config", default="/etc/agentmirage/agentmirage.yaml")
@@ -93,7 +94,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "export":
         from . import export
         sigs = export.select(args.min_confidence, args.category)
-        body = export.modsecurity(sigs, action=args.action) if args.format == "modsecurity" else export.FORMATS[args.format](sigs)
+        if args.format == "owasp":       # every rule, whatever --min-confidence says
+            body = export.owasp_markdown()
+        else:
+            body = export.modsecurity(sigs, action=args.action) if args.format == "modsecurity" else export.FORMATS[args.format](sigs)
         sys.stdout.write(body)
         return 0
     if args.cmd == "serve":

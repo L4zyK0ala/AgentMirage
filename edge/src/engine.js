@@ -6,7 +6,7 @@ import { ipAllowed, parseCidrs } from "./ip.js";
 export const ASSET_RE = /\.(css|js|mjs|png|jpe?g|gif|svg|webp|avif|ico|woff2?|ttf|otf|eot|mp4|webm|mp3|pdf)$/i;
 
 const UA_FAMILY_RULES = [
-  ["scanner", /sqlmap|nikto|nmap|gobuster|fuzz faster|nuclei|masscan|zgrab|wpscan|feroxbuster|wfuzz|hexstrike|cyberstrike/i],
+  ["scanner", /sqlmap|nikto|nmap|gobuster|fuzz faster|nuclei|masscan|zgrab|wpscan|feroxbuster|wfuzz|hexstrike|cyberstrike|\bdirb\b|skipfish|w3af|arachni|wapiti|commix|xsstrike|dalfox|joomscan|droopescan|nessus/i],
   ["headless", /headlesschrome|phantomjs|puppeteer|playwright/i],
   ["aws", /aws-sdk|boto3|botocore|aws-cli/i],
   ["curl", /^curl\//i],
@@ -70,6 +70,9 @@ export class Rules {
     this.data = data;
     this.limits = data.limits;
     this.scoring = data.scoring;
+    this.hostile = new Set(data.hostile_rules ?? []);
+    this.blockOnly = new Set(data.block_rules ?? []);
+    this.strict = new Set(data.strict_rules ?? []);
     this.shared = data.shared_addresses;
     this.sharedNets = parseCidrs(this.shared.networks.map((n) => n.cidr).join(","));
     this.categories = data.categories;
@@ -107,6 +110,18 @@ export class Rules {
       || ids.reduce((sum, id) => sum + (this.index.get(id)?.score ?? 0), 0) >= this.shared.refuse_at;
   }
 
+  isHostile(hits) {
+    return hits.some((h) => this.hostile.has(h));
+  }
+
+  isBotBlocked(hits) {
+    return hits.some((h) => this.blockOnly.has(h));
+  }
+
+  isStrict(hits) {
+    return hits.some((h) => this.strict.has(h));
+  }
+
   /** A request the browser or the site's framework made on its own (prefetch, data fetch). */
   isFramework(req) {
     const path = req.path ?? "/";
@@ -123,10 +138,17 @@ export class Rules {
     const f = features(req, this.limits);
     const hits = [];
     const marks = [];
+    const family = uaFamily(req.userAgent ?? "");
+    let names = null;
     for (const [sig, m] of this.signatures) {
+      if (sig.ua_families && sig.ua_families.length && !sig.ua_families.includes(family)) continue;
       let text = f[sig.field];
       let ok;
-      if (sig.op === "regex") {
+      if (sig.op === "missing_header") {
+        // Only when the header names are known (a log line or a bare test request has none).
+        if (names === null) names = new Set(f.header_names.split("\n").filter((h) => h));
+        ok = names.size > 0 && !names.has(m);
+      } else if (sig.op === "regex") {
         ok = m.test(text);
       } else {
         if (sig.ci) text = text.toLowerCase();

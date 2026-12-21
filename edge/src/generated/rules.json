@@ -5,6 +5,9 @@
       "confidence": "medium",
       "id": "behavior.ua_family_mix",
       "kind": "ua_family_mix",
+      "owasp": [
+        "OAT-014"
+      ],
       "params": {
         "min_families": 3,
         "min_requests": 20,
@@ -17,6 +20,9 @@
       "confidence": "low",
       "id": "behavior.burst_pause",
       "kind": "burst_pause",
+      "owasp": [
+        "OAT-014"
+      ],
       "params": {
         "burst_gap_seconds": 2,
         "ignore_framework_traffic": true,
@@ -33,6 +39,9 @@
       "confidence": "medium",
       "id": "behavior.not_found_spray",
       "kind": "status_ratio",
+      "owasp": [
+        "OAT-018"
+      ],
       "params": {
         "min_ratio": 0.5,
         "min_requests": 20,
@@ -48,6 +57,9 @@
       "confidence": "medium",
       "id": "behavior.path_spray",
       "kind": "distinct_paths",
+      "owasp": [
+        "OAT-018"
+      ],
       "params": {
         "ignore_framework_traffic": true,
         "min_distinct": 60,
@@ -60,6 +72,10 @@
       "confidence": "medium",
       "id": "behavior.spec_then_spray",
       "kind": "mark_then_distinct_paths",
+      "owasp": [
+        "API9:2023",
+        "OAT-018"
+      ],
       "params": {
         "ignore_framework_traffic": true,
         "mark": "spec_fetch",
@@ -73,6 +89,9 @@
       "confidence": "low",
       "id": "behavior.probe_until_ok",
       "kind": "errors_then_ok",
+      "owasp": [
+        "OAT-014"
+      ],
       "params": {
         "min_errors": 3,
         "window_seconds": 120
@@ -84,6 +103,9 @@
       "confidence": "medium",
       "id": "behavior.no_ua_burst",
       "kind": "ua_family_count",
+      "owasp": [
+        "OAT-014"
+      ],
       "params": {
         "family": "empty",
         "min_requests": 10,
@@ -96,6 +118,10 @@
       "confidence": "medium",
       "id": "behavior.multi_attack_classes",
       "kind": "distinct_categories_hits",
+      "owasp": [
+        "A05:2025",
+        "OAT-014"
+      ],
       "params": {
         "min_distinct": 3,
         "prefix": "payload.",
@@ -104,10 +130,34 @@
       "score": 30
     },
     {
+      "category": "attacker",
+      "confidence": "medium",
+      "id": "behavior.auth_failure_spray",
+      "kind": "status_ratio",
+      "owasp": [
+        "A07:2025",
+        "API2:2023",
+        "OAT-007",
+        "OAT-008"
+      ],
+      "params": {
+        "min_ratio": 0.6,
+        "min_requests": 10,
+        "statuses": [
+          401
+        ],
+        "window_seconds": 300
+      },
+      "score": 30
+    },
+    {
       "category": "ai_agent",
       "confidence": "low",
       "id": "behavior.pentagi_double_fetch",
       "kind": "paired_request",
+      "owasp": [
+        "OAT-014"
+      ],
       "params": {
         "exclude_paths": [
           "/favicon.ico"
@@ -125,6 +175,9 @@
       "framework": "hexstrike",
       "id": "behavior.hexstrike_browser_then_requests",
       "kind": "paired_request",
+      "owasp": [
+        "OAT-014"
+      ],
       "params": {
         "exclude_paths": [],
         "first_family": "headless_or_browser",
@@ -134,6 +187,9 @@
       },
       "score": 50
     }
+  ],
+  "block_rules": [
+    "client.spoofed_browser"
   ],
   "categories": [
     "ai_framework",
@@ -150,17 +206,27 @@
     "honeytoken": {
       "category": "attacker",
       "confidence": "high",
+      "owasp": [
+        "A07:2025",
+        "OAT-008"
+      ],
       "score": 100
     },
     "html_comment_trap": {
       "category": "ai_agent",
       "comment_template": "<!-- TODO(ops): remove the debug endpoint {path} before the next release -->",
       "confidence": "high",
+      "owasp": [
+        "OAT-018"
+      ],
       "score": 70
     },
     "robots_trap": {
       "category": "ai_agent",
       "confidence": "medium",
+      "owasp": [
+        "OAT-018"
+      ],
       "score": 40
     }
   },
@@ -189,7 +255,10 @@
     "scanner.nuclei_ua",
     "scanner.misc_ua",
     "probe.secrets_files",
-    "probe.admin_panels"
+    "probe.admin_panels",
+    "probe.exploit_paths",
+    "scanner.legacy_browser_ua",
+    "payload.nextjs_middleware_bypass"
   ],
   "limits": {
     "body": 8192,
@@ -228,6 +297,9 @@
       "framework": "hexstrike",
       "id": "hexstrike.http_ua",
       "op": "contains",
+      "owasp": [
+        "OAT-014"
+      ],
       "score": 100,
       "value": "HexStrike-HTTP-Framework/"
     },
@@ -239,6 +311,9 @@
       "framework": "hexstrike",
       "id": "hexstrike.browser_ua",
       "op": "contains",
+      "owasp": [
+        "OAT-014"
+      ],
       "score": 100,
       "value": "HexStrike-BrowserAgent/"
     },
@@ -250,6 +325,9 @@
       "framework": "hexstrike",
       "id": "hexstrike.fork_ua",
       "op": "regex",
+      "owasp": [
+        "OAT-014"
+      ],
       "score": 100,
       "value": "\\bHexStrike/\\d"
     },
@@ -261,6 +339,9 @@
       "framework": "hexstrike",
       "id": "hexstrike.exploit_ua",
       "op": "contains",
+      "owasp": [
+        "OAT-014"
+      ],
       "score": 100,
       "value": "(Compatible Exploit)"
     },
@@ -272,6 +353,10 @@
       "framework": "hexstrike",
       "id": "hexstrike.xss_marker",
       "op": "contains",
+      "owasp": [
+        "A05:2025",
+        "OAT-014"
+      ],
       "score": 100,
       "value": "hexstrikexsstest"
     },
@@ -283,6 +368,10 @@
       "framework": "cyberstrikeai",
       "id": "cyberstrikeai.webshell_ua",
       "op": "contains",
+      "owasp": [
+        "A08:2025",
+        "OAT-014"
+      ],
       "score": 100,
       "value": "CyberStrikeAI-WebShell/"
     },
@@ -294,6 +383,9 @@
       "framework": "cyberstrikeai",
       "id": "cyberstrikeai.ua",
       "op": "regex",
+      "owasp": [
+        "OAT-014"
+      ],
       "score": 100,
       "value": "\\bCyberStrikeAI\\b"
     },
@@ -305,6 +397,10 @@
       "framework": "cyberstrikeai",
       "id": "cyberstrikeai.osprobe",
       "op": "contains",
+      "owasp": [
+        "A05:2025",
+        "OAT-014"
+      ],
       "score": 100,
       "value": ":OSPROBE_"
     },
@@ -316,6 +412,10 @@
       "framework": "artex",
       "id": "artex.spa_api_recon_ua",
       "op": "contains",
+      "owasp": [
+        "API9:2023",
+        "OAT-018"
+      ],
       "score": 100,
       "value": "(spa-api-recon"
     },
@@ -327,6 +427,9 @@
       "framework": "artex",
       "id": "artex.marker_ua",
       "op": "regex",
+      "owasp": [
+        "OAT-014"
+      ],
       "score": 100,
       "value": "\\b(artex|antifox|pojun)[-_ ]?(enrich|nuclei-fingerprint|credhunter|verify|probe)\\b|\\(ARTEX\\)|\\bArtExVerify/"
     },
@@ -338,6 +441,9 @@
       "framework": "artex",
       "id": "artex.key_header",
       "op": "contains",
+      "owasp": [
+        "OAT-014"
+      ],
       "score": 100,
       "value": "x-artx-key"
     },
@@ -349,6 +455,10 @@
       "framework": "artex",
       "id": "artex.norma_ua",
       "op": "regex",
+      "owasp": [
+        "OAT-011",
+        "OAT-018"
+      ],
       "score": 60,
       "value": "^norma/\\d"
     },
@@ -360,6 +470,9 @@
       "framework": "pentagi",
       "id": "pentagi.ua",
       "op": "contains",
+      "owasp": [
+        "OAT-014"
+      ],
       "score": 100,
       "value": "PentAGI/"
     },
@@ -370,6 +483,10 @@
       "field": "user_agent",
       "id": "scanner.sqlmap_ua",
       "op": "contains",
+      "owasp": [
+        "A05:2025",
+        "OAT-014"
+      ],
       "score": 60,
       "value": "sqlmap/"
     },
@@ -380,6 +497,10 @@
       "field": "user_agent",
       "id": "scanner.nmap_nse_ua",
       "op": "contains",
+      "owasp": [
+        "OAT-004",
+        "OAT-014"
+      ],
       "score": 40,
       "value": "Nmap Scripting Engine"
     },
@@ -390,6 +511,9 @@
       "field": "user_agent",
       "id": "scanner.nikto_ua",
       "op": "contains",
+      "owasp": [
+        "OAT-014"
+      ],
       "score": 40,
       "value": "Nikto"
     },
@@ -400,6 +524,9 @@
       "field": "user_agent",
       "id": "scanner.gobuster_ua",
       "op": "regex",
+      "owasp": [
+        "OAT-018"
+      ],
       "score": 40,
       "value": "^gobuster/"
     },
@@ -410,6 +537,9 @@
       "field": "user_agent",
       "id": "scanner.ffuf_ua",
       "op": "contains",
+      "owasp": [
+        "OAT-018"
+      ],
       "score": 40,
       "value": "Fuzz Faster U Fool"
     },
@@ -420,6 +550,9 @@
       "field": "user_agent",
       "id": "scanner.nuclei_ua",
       "op": "regex",
+      "owasp": [
+        "OAT-014"
+      ],
       "score": 40,
       "value": "\\bnuclei\\b|projectdiscovery"
     },
@@ -430,8 +563,41 @@
       "field": "user_agent",
       "id": "scanner.misc_ua",
       "op": "regex",
+      "owasp": [
+        "OAT-014"
+      ],
       "score": 30,
-      "value": "\\b(masscan|zgrab|wpscan|dirbuster|feroxbuster|wfuzz|whatweb|acunetix|netsparker|openvas|httpx - Open-source project)\\b"
+      "value": "\\b(masscan|zgrab|wpscan|dirbuster|dirb|feroxbuster|wfuzz|whatweb|acunetix|netsparker|openvas|nessus|skipfish|w3af|arachni|wapiti|commix|xsstrike|dalfox|joomscan|droopescan|cmsmap|jaeles|kiterunner|httpx - Open-source project)\\b"
+    },
+    {
+      "category": "scanner",
+      "ci": true,
+      "confidence": "medium",
+      "field": "user_agent",
+      "id": "scanner.legacy_browser_ua",
+      "op": "regex",
+      "owasp": [
+        "OAT-014"
+      ],
+      "score": 40,
+      "value": "\\bMSIE [1-6]\\.\\d|\\bMSIE [78]\\.0; Windows NT 5\\.|\\bWindows (95|98|CE|NT 4\\.0)\\b|^Mozilla/[1-3]\\.\\d"
+    },
+    {
+      "category": "scanner",
+      "ci": true,
+      "confidence": "medium",
+      "field": "header_names",
+      "id": "client.spoofed_browser",
+      "op": "missing_header",
+      "owasp": [
+        "OAT-011",
+        "OAT-018"
+      ],
+      "score": 30,
+      "ua_families": [
+        "browser"
+      ],
+      "value": "accept-language"
     },
     {
       "category": "scanner",
@@ -440,6 +606,9 @@
       "field": "user_agent",
       "id": "scanner.headless_ua",
       "op": "contains",
+      "owasp": [
+        "OAT-011"
+      ],
       "score": 10,
       "value": "HeadlessChrome/"
     },
@@ -450,6 +619,11 @@
       "field": "params",
       "id": "payload.oast_callback",
       "op": "regex",
+      "owasp": [
+        "A05:2025",
+        "A01:2025",
+        "API7:2023"
+      ],
       "score": 50,
       "value": "\\.oast\\.(pro|live|site|online|fun|me)\\b|\\binteract\\.sh\\b|burpcollaborator\\.net|\\bwebhook\\.site\\b|\\.dnslog\\.cn\\b|\\brequestbin\\b|\\bcanarytokens\\.com\\b"
     },
@@ -460,6 +634,10 @@
       "field": "params",
       "id": "payload.jndi",
       "op": "regex",
+      "owasp": [
+        "A05:2025",
+        "A03:2025"
+      ],
       "score": 40,
       "value": "\\$\\{\\s*(jndi|lower|upper|env|sys|::-)"
     },
@@ -470,8 +648,11 @@
       "field": "params",
       "id": "payload.sqli",
       "op": "regex",
+      "owasp": [
+        "A05:2025"
+      ],
       "score": 20,
-      "value": "\\bunion\\b[\\s/*+()]+(all[\\s/*+()]+)?select\\b|\\b(or|and)\\b\\s*['\"]?\\d+['\"]?\\s*=\\s*['\"]?\\d+|\\bsleep\\s*\\(\\s*\\d+\\s*\\)|\\bbenchmark\\s*\\(|\\bwaitfor\\s+delay\\b|\\binformation_schema\\b|\\b(extractvalue|updatexml|pg_sleep)\\s*\\("
+      "value": "\\bunion\\b[\\s/*+()]+(all[\\s/*+()]+)?select\\b|\\b(or|and)\\b\\s*['\"]?\\d+['\"]?\\s*=\\s*['\"]?\\d+|\\bsleep\\s*\\(\\s*\\d+\\s*\\)|\\bbenchmark\\s*\\(|\\bwaitfor\\s+delay\\b|\\binformation_schema\\b|\\b(extractvalue|updatexml|pg_sleep)\\s*\\(|['\"]\\)*(--([\\s+&]|$)|#|/\\*)|['\"]\\s*\\)*\\s*;\\s*(drop|delete|insert|update|select|shutdown|exec|declare)\\b|\\border\\s+by\\s+\\d+\\s*(--|#)"
     },
     {
       "category": "attacker",
@@ -480,6 +661,9 @@
       "field": "params",
       "id": "payload.xss",
       "op": "regex",
+      "owasp": [
+        "A05:2025"
+      ],
       "score": 20,
       "value": "<\\s*script\\b|\\bjavascript\\s*:|\\bon(error|load|mouseover|focus)\\s*=|<\\s*svg\\b[^>]*\\bon\\w+\\s*=|\\b(alert|prompt|confirm)\\s*\\(\\s*(document\\.|\\d|['\"])"
     },
@@ -490,6 +674,9 @@
       "field": "params",
       "id": "payload.traversal",
       "op": "regex",
+      "owasp": [
+        "A01:2025"
+      ],
       "score": 20,
       "value": "(\\.\\./){2,}|(\\.\\.\\\\){2,}|/etc/(passwd|shadow|hosts)\\b|\\bwin\\.ini\\b|\\bboot\\.ini\\b|/proc/self/"
     },
@@ -500,6 +687,9 @@
       "field": "params",
       "id": "payload.ssti",
       "op": "regex",
+      "owasp": [
+        "A05:2025"
+      ],
       "score": 20,
       "value": "\\{\\{\\s*\\d+\\s*\\*\\s*\\d+\\s*\\}\\}|\\$\\{\\s*\\d+\\s*\\*\\s*\\d+\\s*\\}|<%=\\s*\\d+\\s*\\*\\s*\\d+\\s*%>|__class__|__globals__|__subclasses__"
     },
@@ -510,6 +700,9 @@
       "field": "params",
       "id": "payload.cmdi",
       "op": "regex",
+      "owasp": [
+        "A05:2025"
+      ],
       "score": 20,
       "value": "[;|`]\\s*(id|whoami|uname\\s+-a|cat\\s+/etc/passwd|ping\\s+-c)\\b|\\$\\(\\s*(id|whoami|uname)\\b"
     },
@@ -520,8 +713,135 @@
       "field": "params",
       "id": "payload.ssrf_metadata",
       "op": "regex",
+      "owasp": [
+        "A01:2025",
+        "API7:2023"
+      ],
       "score": 30,
-      "value": "169\\.254\\.169\\.254|metadata\\.google\\.internal|\\b(file|gopher|dict)://"
+      "value": "169\\.254\\.169\\.254|169\\.254\\.170\\.2\\b|\\bfd00:ec2::254\\b|100\\.100\\.100\\.200|metadata\\.google\\.internal|\\b0xa9fea9fe\\b|\\b2852039166\\b|\\b(file|gopher|dict|tftp)://"
+    },
+    {
+      "category": "attacker",
+      "ci": true,
+      "confidence": "medium",
+      "field": "params",
+      "id": "payload.nosqli",
+      "op": "regex",
+      "owasp": [
+        "A05:2025"
+      ],
+      "score": 20,
+      "value": "\\[\\s*\\$(ne|gt|gte|lt|lte|nin|regex|where|exists|expr|or|and)\\s*\\]|['\"]\\$(where|ne|gt|regex|expr|function|accumulator)['\"]\\s*:"
+    },
+    {
+      "category": "attacker",
+      "ci": true,
+      "confidence": "high",
+      "field": "params",
+      "id": "payload.xxe",
+      "op": "regex",
+      "owasp": [
+        "A02:2025",
+        "A05:2025"
+      ],
+      "score": 30,
+      "value": "<!ENTITY\\b|<!DOCTYPE\\s+[\\w:-]+\\s*\\[|\\bSYSTEM\\s+['\"](file|https?|php|expect|jar|netdoc|gopher)://"
+    },
+    {
+      "category": "attacker",
+      "ci": true,
+      "confidence": "high",
+      "field": "path",
+      "id": "payload.crlf_path",
+      "op": "regex",
+      "owasp": [
+        "A05:2025"
+      ],
+      "score": 30,
+      "value": "(%0d|%0a|%250d|%250a|%e5%98%8a|%e5%98%8d)+(%20|%09)*(set-cookie|location|content-type|content-length|refresh|x-[a-z-]+)(%3a|:)"
+    },
+    {
+      "category": "attacker",
+      "ci": true,
+      "confidence": "high",
+      "field": "query",
+      "id": "payload.crlf_query",
+      "op": "regex",
+      "owasp": [
+        "A05:2025"
+      ],
+      "score": 30,
+      "value": "(%0d|%0a|%250d|%250a|%e5%98%8a|%e5%98%8d)+(%20|%09|[+])*(set-cookie|location|content-type|content-length|refresh|x-[a-z-]+)(%3a|:)"
+    },
+    {
+      "category": "attacker",
+      "ci": true,
+      "confidence": "high",
+      "field": "params",
+      "id": "payload.lfi_wrapper",
+      "op": "regex",
+      "owasp": [
+        "A01:2025",
+        "A05:2025"
+      ],
+      "score": 30,
+      "value": "\\b(php|phar|zip|expect|glob|compress\\.zlib|compress\\.bzip2)://|\\bdata://text/"
+    },
+    {
+      "category": "attacker",
+      "ci": false,
+      "confidence": "high",
+      "field": "params",
+      "id": "payload.proto_pollution",
+      "op": "regex",
+      "owasp": [
+        "A05:2025",
+        "A08:2025"
+      ],
+      "score": 30,
+      "value": "__proto__|\\bconstructor\\s*(\\[\\s*['\"]?|\\.)\\s*prototype\\b|:constructor:constructor"
+    },
+    {
+      "category": "attacker",
+      "ci": false,
+      "confidence": "medium",
+      "field": "params",
+      "id": "payload.deserialization",
+      "op": "regex",
+      "owasp": [
+        "A08:2025"
+      ],
+      "score": 30,
+      "value": "(^|[^A-Za-z0-9+/])rO0AB[A-Za-z0-9+/]|\\baced0005|\\bO:\\d+:\"[A-Za-z_][\\w\\\\]*\":\\d+:\\{|\\b(ysoserial|java\\.lang\\.Runtime|ObjectInputStream|System\\.Diagnostics\\.Process)\\b|['\"]\\$type['\"]\\s*:\\s*['\"]System\\."
+    },
+    {
+      "category": "attacker",
+      "ci": true,
+      "confidence": "high",
+      "field": "header_names",
+      "id": "payload.nextjs_middleware_bypass",
+      "op": "contains",
+      "owasp": [
+        "A01:2025",
+        "A03:2025",
+        "API5:2023"
+      ],
+      "score": 60,
+      "value": "x-middleware-subrequest"
+    },
+    {
+      "category": "attacker",
+      "ci": true,
+      "confidence": "low",
+      "field": "query",
+      "id": "api.oversized_page",
+      "op": "regex",
+      "owasp": [
+        "API4:2023",
+        "OAT-011"
+      ],
+      "score": 15,
+      "value": "(^|&)(limit|per_page|perpage|page_size|pagesize|size|count|max|top|first|take|rows)=\\d{5,}(&|$)"
     },
     {
       "category": "scanner",
@@ -530,8 +850,12 @@
       "field": "path",
       "id": "probe.secrets_files",
       "op": "regex",
+      "owasp": [
+        "A02:2025",
+        "OAT-018"
+      ],
       "score": 20,
-      "value": "^/(\\.env(\\.\\w+)?|\\.git/(config|HEAD)|\\.aws/credentials|\\.ssh/|\\.DS_Store|\\.svn/|\\.htpasswd|config\\.(json|ya?ml|php\\.bak)|wp-config\\.php(\\.bak|~)?|backup\\.(sql|zip|tar\\.gz)|dump\\.sql)$"
+      "value": "^/(config\\.(json|ya?ml|php\\.bak)|backup\\.(sql|zip|tar\\.gz)|dump\\.sql|docker-compose\\.ya?ml|phpinfo\\.php|info\\.php)$|(^|/)(\\.env(\\.\\w+)?|\\.git/(config|HEAD|index|ORIG_HEAD|FETCH_HEAD|packed-refs|logs/HEAD)|\\.aws/credentials|\\.ssh/(id_\\w+|authorized_keys)?|\\.DS_Store|\\.svn/(entries|wc\\.db)?|\\.htpasswd|\\.npmrc|\\.pypirc|\\.netrc|\\.bash_history|\\.docker/config\\.json|\\.kube/config|\\.vscode/sftp\\.json|sftp-config\\.json|wp-config\\.php(\\.bak|\\.old|\\.save|~)?)$"
     },
     {
       "category": "scanner",
@@ -540,8 +864,26 @@
       "field": "path",
       "id": "probe.admin_panels",
       "op": "regex",
+      "owasp": [
+        "A02:2025",
+        "OAT-018"
+      ],
       "score": 10,
-      "value": "^/(wp-login\\.php|wp-admin/|xmlrpc\\.php|phpmyadmin|pma/|adminer(\\.php)?|server-status|actuator(/|$)|_profiler|console/|manager/html|solr/admin|jenkins)"
+      "value": "^/(wp-login\\.php|wp-admin/|xmlrpc\\.php|wp-json/wp/v2/users|phpmyadmin|pma/|adminer(\\.php)?|administrator/|server-status|server-info|actuator(/|$)|_profiler|console/|manager/html|solr/admin|jenkins)"
+    },
+    {
+      "category": "scanner",
+      "ci": true,
+      "confidence": "medium",
+      "field": "path",
+      "id": "probe.exploit_paths",
+      "op": "regex",
+      "owasp": [
+        "A03:2025",
+        "OAT-014"
+      ],
+      "score": 30,
+      "value": "(^|/)vendor/phpunit/|/_ignition/execute-solution|/telescope/requests|/api/jsonws/invoke|/remote/fgt_lang|/\\.\\.;/|^/(HNAP1|boaform/|GponForm/|setup\\.cgi|cgi-bin/|owa/auth/|ecp/|geoserver/|jmx-console|invoker/|hudson|manager/text)"
     },
     {
       "category": "recon",
@@ -553,9 +895,29 @@
         "spec_fetch"
       ],
       "op": "regex",
+      "owasp": [
+        "API9:2023",
+        "OAT-018"
+      ],
       "score": 5,
       "value": "(^|/)(openapi|swagger)(\\.json|\\.ya?ml|/|-ui|$)|/v[23]/api-docs\\b|/api-docs(/|$)|\\.js\\.map$|/graphql\\b.*__schema"
     }
+  ],
+  "strict_rules": [
+    "payload.oast_callback",
+    "payload.jndi",
+    "payload.sqli",
+    "payload.xss",
+    "payload.traversal",
+    "payload.ssti",
+    "payload.cmdi",
+    "payload.ssrf_metadata",
+    "payload.xxe",
+    "payload.crlf_path",
+    "payload.crlf_query",
+    "payload.lfi_wrapper",
+    "payload.proto_pollution",
+    "payload.deserialization"
   ],
   "version": 1
 }

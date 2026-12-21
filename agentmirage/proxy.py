@@ -26,11 +26,11 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from aiohttp import ClientSession, ClientTimeout, web
+from aiohttp import ClientError, ClientSession, ClientTimeout, WSMsgType, web
 from multidict import CIMultiDict, CIMultiDictProxy
 from urllib.parse import unquote
 
-from . import bots, catalog, env, game, settings
+from . import blocklist, bots, catalog, env, game, settings, syslog_out
 from .deception import decoy_env, inject_comment, robots_with_trap, trap_body, traps_for
 from .engine import Event, IpState, Request as EngineRequest, Rules, ua_family
 from .static import StaticSite, file_bytes, is_html
@@ -42,6 +42,7 @@ SENSOR = web.AppKey("sensor", object)
 HOUSEKEEPING = web.AppKey("housekeeping", asyncio.Task)
 COUNTER = web.AppKey("counter", asyncio.Task)
 VERDICT_RUNNER = web.AppKey("verdict_runner", web.AppRunner)
+REQ_KIND = web.RequestKey("kind", str)
 
 HOP_BY_HOP = {
     "connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "proxy-connection", "te", "trailer",
@@ -68,6 +69,14 @@ ASKER_HEADERS = {
 from .netutil import CLIENT_IP_HEADERS, Network, _in, _nets, resolve_client_ip  # noqa: F401 (re-exported)
 
 
+def _host_name(host: str | None) -> str:
+    """Strip port from a Host header, handling IPv6 literals like [::1]:8080."""
+    h = (host or "").split(",")[0].strip()
+    if h.startswith("[") and "]" in h:
+        return h[1:h.find("]")].lower()
+    return h.split(":")[0].lower()
+
+
 def passed() -> web.Response:
     return web.Response(status=200, headers={VERDICT_HEADER: "pass", "Cache-Control": "no-store"})
 
@@ -86,11 +95,14 @@ class Forwarded(dict):
             uri = "/" + uri.split("://", 1)[1].partition("/")[2]
         self.raw_path = uri if uri.startswith("/") else "/" + uri
         self.path = unquote(self.raw_path.partition("?")[0])
-        host = (h.get("x-forwarded-host") or h.get("x-original-host") or request.host or "").split(",")[0].strip()
-        self.host = (host[1:host.find("]")] if host.startswith("[") and "]" in host else host.split(":")[0]).lower()
+        self.host = _host_name(h.get("x-forwarded-host") or h.get("x-original-host") or request.host)
         self.headers = CIMultiDictProxy(CIMultiDict((k, v) for k, v in h.items() if k.lower() not in ASKER_HEADERS))
         self.content_length = request.content_length
         self.remote = request.remote
+
+    @property
+    def content(self):
+        return self._request.content
 
     async def read(self) -> bytes:
         return await self._request.read()
@@ -107,6 +119,8 @@ class Site:
     bots: str = "allow"           # bots.POLICIES: "hostile" for an API, "block" refuses every declared bot
     rules: Rules | None = None
     disable: list[str] = field(default_factory=list)   # rule ids off for this site (config, or settings.json)
+    payloads: str = "score"       # "refuse": a strict_rules payload is refused on the first request
+    payload_exempt: list[str] = field(default_factory=list)   # path prefixes where honest input looks hostile
 
 
 @dataclass
@@ -119,6 +133,7 @@ class Config:
     db_path: str
     retention_days: int
     sites: list[Site] = field(default_factory=list)
+    syslog: syslog_out.SyslogConfig = field(default_factory=syslog_out.SyslogConfig)
 
     @staticmethod
     def load(path: str | Path, compiled: dict[str, Any]) -> "Config":
@@ -138,6 +153,11 @@ class Config:
                                  "(neither: the site is only judged on the verdict port)")
             if s.get("bots", "allow") not in bots.POLICIES:
                 raise ValueError(f"site {name}: bots must be allow, hostile or block, not {s.get('bots')!r}")
+            if s.get("payloads", "score") not in ("score", "refuse"):
+                raise ValueError(f"site {name}: payloads must be score or refuse, not {s.get('payloads')!r}")
+            exempt = s.get("payload_exempt") or []
+            if not (isinstance(exempt, list) and all(isinstance(x, str) and x.startswith("/") for x in exempt)):
+                raise ValueError(f"site {name}: payload_exempt must be a list of paths starting with /")
             sites.append(Site(
                 name=name,
                 hosts=[h.lower() for h in s["hosts"]],
@@ -148,6 +168,8 @@ class Config:
                 bots=s.get("bots", "allow"),
                 rules=Rules(compiled, s.get("disable") or []),
                 disable=list(s.get("disable") or []),
+                payloads=s.get("payloads", "score"),
+                payload_exempt=list(exempt),
             ))
         return Config(
             mode=mode,
@@ -158,6 +180,7 @@ class Config:
             db_path=env("DB", raw.get("db_path", "/data/agentmirage.sqlite3")),
             retention_days=int(raw.get("retention_days", 30)),
             sites=sites,
+            syslog=syslog_out.SyslogConfig.from_env(syslog_out.SyslogConfig.from_dict(raw.get("syslog"))),
         )
 
 
@@ -179,8 +202,9 @@ class Sensor:
         for s in cfg.sites:
             self._extend(s.rules)
         # what the config says; settings.json (written from the console) is applied on top of it
-        self.base = {"mode": cfg.mode, "allow": list(cfg.allow_ips),
+        self.base = {"mode": cfg.mode, "allow": list(cfg.allow_ips), "syslog": cfg.syslog,
                      "sites": {s.name: (s.bots, list(s.disable)) for s in cfg.sites}}
+        self.syslog = syslog_out.SyslogSender(cfg.syslog)
         self.mode = cfg.mode
         self.game_on = False
         self.refused: dict[tuple[str, str, str], list[Any]] = {}     # (day, site, ip) -> [n, category, country]
@@ -240,6 +264,7 @@ class Sensor:
         off = set(st.crawlers_off)
         self.bots = bots.Policy(tuple(c for c in self.policy.crawlers if c.name not in off),
                                 self.policy.previews if st.previews else NEVER, self.policy.declared)
+        self.syslog.configure(syslog_out.SyslogConfig.from_dict(st.syslog) if st.syslog else self.base["syslog"])
         log.info("settings applied: mode=%s, %d extra allowed, %d manual blocks, %d approved markers", self.mode,
                  len(extra), sum(1 for t in self.blocks.values() if t > time.time()), len(extras))
 
@@ -271,7 +296,7 @@ class Sensor:
         self.arcade.busy[ip] = self.arcade.busy.get(ip, 0) + 1
         try:
             assert site.rules is not None
-            body = await self.read_small_body(request, site.rules.limits["body"])
+            body, _ = await self.read_small_body(request, site.rules.limits["body"])
             a = self.arcade.answer(
                 base=path, rest=request.path[len(path):], method=request.method, site=site.name, ip=ip, ua=ua,
                 family=ua_family(ua), country=request.headers.get("cf-ipcountry"), query=request.query, test=test,
@@ -290,6 +315,19 @@ class Sensor:
             "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; "
                                        "form-action 'self'; frame-ancestors 'none'"})
 
+    def write_blocklist(self, now: float | None = None) -> None:
+        """Publish the addresses blocked everywhere (blocklist.py), for a load balancer or firewall to enforce."""
+        now = time.time() if now is None else now
+        rules = self.cfg.sites[0].rules if self.cfg.sites else None
+        if rules is None:
+            return
+        doc = blocklist.collect(list(self.states.items()), self.blocks, rules.categories, now, self.mode,
+                                lambda ip: _in(ip, self.allow) or rules.shared_name(ip) is not None)
+        try:
+            blocklist.write(Path(self.cfg.db_path).parent / blocklist.FILE_NAME, doc)
+        except OSError as exc:
+            log.warning("blocklist not written: %s", exc)
+
     def count_refused(self, site: Site, request: web.Request, ip: str, st: IpState, now: float) -> None:
         """Count one refused request in memory; written every FLUSH_EVERY seconds, never once per request."""
         assert site.rules is not None
@@ -305,13 +343,26 @@ class Sensor:
     def flush_refused(self) -> None:
         counts, self.refused = self.refused, {}
         rows = self.traffic.take()
-        try:
-            if counts:
+        if counts:
+            try:
                 self.store.add_refused(counts)
-            if rows:
+            except Exception:
+                log.exception("refused counter write failed")
+                for key, val in counts.items():
+                    cur = self.refused.get(key)
+                    if cur is None:
+                        self.refused[key] = list(val)
+                    else:
+                        cur[0] += val[0]
+                        if val[1] != bots.CATEGORY or cur[1] is None:
+                            cur[1] = val[1]
+                        cur[2] = cur[2] or val[2]
+        if rows:
+            try:
                 self.store.add_traffic(rows)
-        except Exception:
-            log.exception("counter write failed")
+            except Exception:
+                log.exception("traffic counter write failed")
+                self.traffic.restore(rows)
 
     def refusal(self, traps: Any, rules: Rules, ua: str, hits: list[str]) -> web.Response:
         """403 with the agent notice. With the game trap on, tools (not ordinary browsers, not crawlers) also read
@@ -323,19 +374,32 @@ class Sensor:
             text += f"\nOperators and their automated clients sign in at {traps.game_path}\n"
         return web.Response(status=403, text=text, headers={"Cache-Control": "no-store"})
 
-    async def read_small_body(self, request: web.Request, limit: int) -> bytes | None:
-        """The body if it is small enough to inspect (and then forward), else None (streamed)."""
+    async def read_small_body(self, request: Any, limit: int) -> tuple[bytes | None, bool]:
+        """Read up to ``limit`` bytes of a text/form/JSON/XML body, including chunked requests.
+
+        Returns ``(data, complete)``. When ``complete`` is False and ``data`` is not None, the body was
+        chunked and exceeded ``limit``: ``data[:limit]`` is still inspected, and ``data`` must be replayed
+        ahead of ``request.content`` when forwarding upstream.
+        """
         if request.method not in ("POST", "PUT", "PATCH"):
-            return None
-        if request.content_length is None or request.content_length > limit:
-            return None
+            return None, False
         if not BODY_TYPES.match(request.headers.get("content-type", "")):
-            return None
-        return await request.read()
+            return None, False
+        if request.content_length is not None:
+            if request.content_length > limit:
+                return None, False
+            return await request.read(), True
+        buf = bytearray()
+        while len(buf) <= limit:
+            chunk = await request.content.read(min(16 * 1024, limit + 1 - len(buf)))
+            if not chunk:
+                return bytes(buf), True
+            buf += chunk
+        return bytes(buf), False
 
     # ------------------------------------------------------------ handler
     async def handle(self, request: web.Request) -> web.StreamResponse:
-        host = (request.host or "").split(":")[0].lower()
+        host = _host_name(request.host)
         site = self.by_host.get(host)
         if site is None:
             if request.path == "/healthz":
@@ -348,7 +412,7 @@ class Sensor:
 
     def count(self, request: Any, site: Site, ip: str, status: int) -> None:
         if not _in(ip, self.allow):       # the owner's own requests would only blur the picture
-            kind = request.get("kind") or ua_family(request.headers.get("user-agent", ""))
+            kind = request.get(REQ_KIND) or ua_family(request.headers.get("user-agent", ""))
             self.traffic.add(day_of(time.time()), site.name, kind, ip, status)
 
     async def verdict(self, request: web.Request) -> web.StreamResponse:
@@ -402,12 +466,12 @@ class Sensor:
                                 headers={"Cache-Control": "no-store", **({VERDICT_HEADER: "refuse"} if verdict else {})})
         kind, claimed = bots.classify(ua, ip, self.bots, self.verified)
         if kind in ("crawler", "preview"):
-            request["kind"] = kind
+            request[REQ_KIND] = kind
         if kind == "crawler":   # from its operator's own addresses: never scored, never trapped
             return passed() if verdict else await self.serve(request, site, None, ip)
 
-        body = await self.read_small_body(request, rules.limits["body"])
-        body_text = body.decode("utf-8", "replace") if body else ""
+        body, body_complete = await self.read_small_body(request, rules.limits["body"])
+        body_text = body[:rules.limits["body"]].decode("utf-8", "replace") if body else ""
         raw_path, _, raw_query = request.raw_path.partition("?")
         ereq = EngineRequest(
             method=request.method, path=raw_path, query=raw_query,
@@ -451,6 +515,11 @@ class Sensor:
                 refuse = refuse or st.is_blocked(rules, now) or st.site_blocked.get(site.name, 0) > now
             if site.bots != "allow" and trap is None and rules.is_hostile(hits):
                 refuse = True
+            if site.bots == "block" and trap is None and rules.is_bot_blocked(hits):
+                refuse = True      # an undeclared bot: it claims to be a browser and is not one
+            if (site.payloads == "refuse" and trap is None and rules.is_strict(hits)
+                    and not request.path.startswith(tuple(site.payload_exempt))):
+                refuse = True
             if refuse:
                 self.observe(site, request, ip, ua, hits, marks, 403, st, now, nav, refused_bot)
                 self.count_refused(site, request, ip, st, now)
@@ -472,7 +541,7 @@ class Sensor:
         elif verdict:
             resp = passed()   # the status is unknown here: rules that wait for a 404 or a 200 stay quiet
         else:
-            resp = await self.serve(request, site, traps, ip, body)
+            resp = await self.serve(request, site, traps, ip, body, body_complete)
 
         self.observe(site, request, ip, ua, hits, marks, resp.status, st, now, nav, refused_bot)
         return resp
@@ -494,21 +563,21 @@ class Sensor:
               "ua": ua, "family": ua_family(ua), "country": request.headers.get("cf-ipcountry"),
               "ray": request.headers.get("cf-ray")}
         try:
-            self.store.record(ev, res)
-            self.store.save_state(ip, st)
+            self.store.record_and_save(ev, res, ip, st)
         except Exception:  # never let bookkeeping take the site down
             log.exception("store write failed")
+        self.syslog.emit(ev, res)
         log.info("%s %s %s %s -> %s %s %s", site.name, ip, request.method, path, res["level"],
                  round(res["points"]), ",".join(res["scored"]))
 
     # ------------------------------------------------------------ serving
     async def serve(self, request: web.Request, site: Site, traps, ip: str,
-                    body: bytes | None = None) -> web.StreamResponse:
+                    body: bytes | None = None, body_complete: bool = True) -> web.StreamResponse:
         if site.static is not None:
             return await self.serve_static(request, site, traps)
         if site.upstream is None:
             return web.Response(status=502, text="this site is only judged on the verdict port, not served here\n")
-        return await self.serve_upstream(request, site, traps, ip, body)
+        return await self.serve_upstream(request, site, traps, ip, body, body_complete)
 
     async def serve_static(self, request: web.Request, site: Site, traps) -> web.StreamResponse:
         assert site.static is not None
@@ -526,8 +595,11 @@ class Sensor:
         headers = dict(r.headers)
         if r.status == 200 and request.headers.get("if-none-match") == headers.get("ETag"):
             return web.Response(status=304, headers={k: v for k, v in headers.items() if k != "Content-Type"})
+        want_inject = bool(traps and site.inject_comment and is_html(headers) and r.status == 200)
+        if not want_inject and r.file is not None and r.status == 200 and request.method == "GET":
+            return web.FileResponse(r.file, headers=headers)
         payload = file_bytes(r.file) if r.file else b"404 Not Found\n"
-        if traps and site.inject_comment and is_html(headers) and r.status == 200:
+        if want_inject:
             payload = inject_comment(payload, traps, self.comment_template)
             headers.pop("ETag", None)  # the page now differs from the file
             headers["Cache-Control"] = "no-cache"
@@ -535,14 +607,72 @@ class Sensor:
             return web.Response(status=r.status, headers=headers | {"Content-Length": str(len(payload))})
         return web.Response(status=r.status, body=payload, headers=headers)
 
-    async def serve_upstream(self, request: web.Request, site: Site, traps, ip: str,
-                             body: bytes | None) -> web.StreamResponse:
+    async def serve_websocket(self, request: web.Request, site: Site, ip: str) -> web.StreamResponse:
         assert self.session is not None and site.upstream is not None
         headers = CIMultiDict()
         for k, v in request.headers.items():
             lk = k.lower()
-            if lk in HOP_BY_HOP or lk in ("content-length", "accept-encoding", "x-forwarded-for", "x-real-ip",
-                                          "cf-connecting-ip"):
+            if lk in HOP_BY_HOP or lk in ("content-length", "x-forwarded-for", "x-real-ip", "cf-connecting-ip",
+                                          "sec-websocket-key", "sec-websocket-version", "sec-websocket-extensions",
+                                          "sec-websocket-protocol"):
+                continue
+            headers.add(k, v)
+        headers["CF-Connecting-IP"] = ip
+        headers["X-Forwarded-For"] = ip
+        headers["X-Real-IP"] = ip
+        headers.setdefault("X-Forwarded-Proto", "https")
+        protocols = [p.strip() for p in request.headers.get("sec-websocket-protocol", "").split(",") if p.strip()]
+        ws_url = re.sub(r"^http", "ws", site.upstream, count=1) + request.raw_path
+        try:
+            up = await self.session.ws_connect(ws_url, headers=headers, protocols=protocols)
+        except (asyncio.TimeoutError, ClientError, OSError) as exc:
+            log.warning("upstream websocket %s failed: %s", site.name, exc)
+            return web.Response(status=502, text="bad gateway\n")
+
+        ws = web.WebSocketResponse(protocols=[up.protocol] if up.protocol else ())
+        await ws.prepare(request)
+
+        async def pump(src: Any, dst: Any) -> None:
+            async for msg in src:
+                if msg.type == WSMsgType.TEXT:
+                    await dst.send_str(msg.data)
+                elif msg.type == WSMsgType.BINARY:
+                    await dst.send_bytes(msg.data)
+                elif msg.type == WSMsgType.CLOSE:
+                    await dst.close(code=msg.data or 1000, message=(msg.extra or "").encode())
+                    break
+
+        t1 = asyncio.create_task(pump(ws, up))
+        t2 = asyncio.create_task(pump(up, ws))
+        try:
+            _, pending = await asyncio.wait({t1, t2}, return_when=asyncio.FIRST_COMPLETED)
+            for task in pending:
+                task.cancel()
+            await asyncio.gather(*pending, return_exceptions=True)
+        finally:
+            await up.close()
+            if not ws.closed:
+                await ws.close()
+        return ws
+
+    async def serve_upstream(self, request: web.Request, site: Site, traps, ip: str,
+                             body: bytes | None, body_complete: bool = True) -> web.StreamResponse:
+        assert self.session is not None and site.upstream is not None
+        if (request.headers.get("upgrade", "").lower() == "websocket"
+                and "upgrade" in request.headers.get("connection", "").lower()):
+            return await self.serve_websocket(request, site, ip)
+        may_modify = bool(
+            traps and request.method == "GET" and (
+                request.path == "/robots.txt"
+                or (site.inject_comment and "text/html" in request.headers.get("accept", "text/html").lower())
+            )
+        )
+        headers = CIMultiDict()
+        for k, v in request.headers.items():
+            lk = k.lower()
+            if lk in HOP_BY_HOP or lk in ("content-length", "x-forwarded-for", "x-real-ip", "cf-connecting-ip"):
+                continue
+            if may_modify and lk == "accept-encoding":
                 continue
             headers.add(k, v)
         # The upstream should trust only AgentMirage; give it the visitor under every common name.
@@ -550,9 +680,18 @@ class Sensor:
         headers["X-Forwarded-For"] = ip
         headers["X-Real-IP"] = ip
         headers.setdefault("X-Forwarded-Proto", "https")
-        headers["Accept-Encoding"] = "identity"
-        data: Any = body if body is not None else (
-            request.content.iter_chunked(64 * 1024) if request.can_read_body else None)
+        if may_modify:
+            headers["Accept-Encoding"] = "identity"
+        if body is not None and body_complete:
+            data: Any = body
+        elif body is not None:
+            async def _prefix_stream(prefix: bytes, content: Any):
+                yield prefix
+                async for chunk in content.iter_chunked(64 * 1024):
+                    yield chunk
+            data = _prefix_stream(body, request.content)
+        else:
+            data = request.content.iter_chunked(64 * 1024) if request.can_read_body else None
         try:
             up = await self.session.request(
                 request.method, site.upstream + request.raw_path, headers=headers, data=data,
@@ -565,13 +704,15 @@ class Sensor:
         try:
             out = CIMultiDict()
             for k, v in up.headers.items():
-                if k.lower() in HOP_BY_HOP or k.lower() in ("content-length", "content-encoding"):
+                lk = k.lower()
+                if lk in HOP_BY_HOP or lk == "content-length" or (may_modify and lk == "content-encoding"):
                     continue
                 out.add(k, v)
             ctype = up.headers.get("content-type", "")
-            is_robots = request.path == "/robots.txt" and request.method == "GET" and traps
+            encoded = bool(up.headers.get("content-encoding"))
+            is_robots = request.path == "/robots.txt" and request.method == "GET" and traps and not encoded
             want_inject = (traps and site.inject_comment and up.status == 200 and ctype.startswith("text/html")
-                           and request.method == "GET"
+                           and request.method == "GET" and not encoded
                            and (up.content_length is None or up.content_length <= HTML_INJECT_LIMIT))
             if is_robots and (up.status == 404 or (up.status == 200 and ctype.startswith("text/plain"))):
                 existing = await up.read() if up.status == 200 else None
@@ -626,6 +767,7 @@ async def _counter(app: web.Application) -> None:
     while True:
         await asyncio.sleep(FLUSH_EVERY)
         sensor.flush_refused()
+        sensor.write_blocklist()
 
 
 def verdict_app(sensor: Sensor) -> web.Application:
@@ -659,8 +801,11 @@ def make_app(config_path: str | Path, verdict_port: int = 0, verdict_host: str =
         if VERDICT_RUNNER in app:
             await app[VERDICT_RUNNER].cleanup()
         sensor.flush_refused()
+        sensor.write_blocklist()
         if sensor.session:
             await sensor.session.close()
+        sensor.syslog.close()
+        sensor.store.close()
 
     app.on_startup.append(on_startup)
     app.on_cleanup.append(on_cleanup)

@@ -14,6 +14,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from . import local_tz
 from .engine import Event, IpState
 from .game import SCRIPT_BELOW
 
@@ -88,7 +89,7 @@ DAY_OFFSET = 3 * 3600        # days are counted in UTC+3, like the console's clo
 
 
 def day_of(ts: float) -> str:
-    return dt.datetime.fromtimestamp(ts + DAY_OFFSET, dt.timezone.utc).date().isoformat()
+    return dt.datetime.fromtimestamp(ts, local_tz()).date().isoformat()
 
 
 def _schema_sql() -> str:
@@ -141,15 +142,16 @@ class Store:
         rows = self.db.execute("SELECT ip, state FROM ipstate WHERE last_t >= ?", (newer_than,)).fetchall()
         return {r["ip"]: state_from_json(r["state"]) for r in rows}
 
-    def save_state(self, ip: str, st: IpState) -> None:
+    def save_state(self, ip: str, st: IpState, *, commit: bool = True) -> None:
         self.db.execute(
             "INSERT INTO ipstate (ip, last_t, state) VALUES (?, ?, ?) "
             "ON CONFLICT (ip) DO UPDATE SET last_t = excluded.last_t, state = excluded.state",
             (ip, st.last_t or 0, state_to_json(st)),
         )
-        self.db.commit()
+        if commit:
+            self.db.commit()
 
-    def record(self, ev: dict[str, Any], res: dict[str, Any]) -> None:
+    def record(self, ev: dict[str, Any], res: dict[str, Any], *, commit: bool = True) -> None:
         ts = int(ev["t"])
         fw = json.dumps(res["frameworks"])
         self.db.execute(
@@ -179,6 +181,13 @@ class Store:
             (ev["ip"], ts, ts, ev["site"], res["points"], res["level"], res["category"], fw,
              ev["ua"][:512], ev.get("country")),
         )
+        if commit:
+            self.db.commit()
+
+    def record_and_save(self, ev: dict[str, Any], res: dict[str, Any], ip: str, st: IpState) -> None:
+        """Record a scored event and persist IP state in a single SQLite transaction."""
+        self.record(ev, res, commit=False)
+        self.save_state(ip, st, commit=False)
         self.db.commit()
 
     def add_refused(self, counts: dict[tuple[str, str, str], list[Any]]) -> None:
@@ -359,8 +368,13 @@ def outcome(row: dict[str, Any]) -> str:
     return "trap" if set(json.loads(row.get("hits") or "[]")) & set(TRAP_HITS) else "passed"
 
 
+def _like_escape(text: str) -> str:
+    return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
 def events(db: sqlite3.Connection, hours: int, *, site: str = "", level: str = "", ip: str = "", rule: str = "",
-           country: str = "", result: str = "", limit: int = 100, offset: int = 0, now: float | None = None) -> tuple[list[dict], int]:
+           country: str = "", result: str = "", q: str = "", method: str = "", status: str = "",
+           limit: int = 100, offset: int = 0, now: float | None = None) -> tuple[list[dict], int]:
     """Scored requests, newest first, filtered; and how many match in total."""
     since = int((time.time() if now is None else now) - hours * 3600)
     where, args = ["ts >= ?"], [since]
@@ -368,6 +382,24 @@ def events(db: sqlite3.Connection, hours: int, *, site: str = "", level: str = "
         if val:
             where.append(f"{col} = ?")
             args.append(val)
+    if method:
+        where.append("method = ?")
+        args.append(method.upper())
+    if status:
+        s = status.strip().lower()
+        if s in ("2xx", "3xx", "4xx", "5xx"):
+            lo = int(s[0]) * 100
+            where.append("status >= ? AND status < ?")
+            args.extend([lo, lo + 100])
+        elif s.isdigit():
+            where.append("status = ?")
+            args.append(int(s))
+    if q:
+        pat = f"%{_like_escape(q.strip().lower())}%"
+        where.append("(lower(path) LIKE ? ESCAPE '\\' OR lower(COALESCE(ua, '')) LIKE ? ESCAPE '\\' "
+                     "OR lower(ip) LIKE ? ESCAPE '\\' OR lower(hits) LIKE ? ESCAPE '\\' "
+                     "OR lower(COALESCE(site, '')) LIKE ? ESCAPE '\\')")
+        args.extend([pat] * 5)
     if result in OUTCOMES:
         where.append(OUTCOMES[result])
     if rule.endswith(".*"):                      # a family: "feed.*" is every approved marker
@@ -513,8 +545,10 @@ def day_stats(db: sqlite3.Connection, day: dt.date) -> dict[str, Any]:
     """What was refused on one calendar day (UTC+3), attacks apart from declared bots, and who played the game.
 
     The refusal counter is exact; a day from before it existed falls back to the recorded requests, a lower bound."""
-    start = int(dt.datetime(day.year, day.month, day.day, tzinfo=dt.timezone.utc).timestamp()) - DAY_OFFSET
-    end = start + 86400
+    tz = local_tz()
+    start = int(dt.datetime(day.year, day.month, day.day, tzinfo=tz).timestamp())
+    nxt = day + dt.timedelta(days=1)
+    end = int(dt.datetime(nxt.year, nxt.month, nxt.day, tzinfo=tz).timestamp())
     rows: dict[tuple[str, str], dict[str, Any]] = {}
     # with a single MAX(), SQLite takes the other columns from that newest row
     for r in db.execute("""SELECT site, ip, COUNT(*) AS n, country, category, MAX(id) AS newest FROM events

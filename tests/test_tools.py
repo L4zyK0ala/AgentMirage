@@ -106,7 +106,37 @@ class ExportTests(unittest.TestCase):
         self.assertNotIn('"payload.sqli"', m)              # only UA signatures fit a UA map
         tsv = export.regex_list(sigs).splitlines()
         self.assertEqual(tsv[0].split("\t")[0], "id")
-        self.assertEqual(len(tsv) - 1, len(sigs))
+        self.assertEqual(len(tsv) - 1, len([x for x in sigs if export.single_regex(x)]))
+        self.assertNotIn("client.spoofed_browser", "\n".join(tsv))      # two conditions: not one regex
+        self.assertIn("A05:2025", next(ln for ln in tsv if ln.startswith("payload.sqli\t")))
+
+    def test_owasp_doc_is_current(self):
+        doc = (Path(catalog.ROOT) / "docs" / "OWASP.md").read_text(encoding="utf-8")
+        self.assertEqual(doc, export.owasp_markdown(), "run: agentmirage export owasp > docs/OWASP.md")
+        self.assertIn("`payload.sqli`", doc)
+        self.assertIn("A04:2025 Cryptographic Failures | not covered", doc)
+
+    def test_haproxy(self):
+        text = export.haproxy(export.select("medium"))
+        self.assertIn("req.hdr(user-agent) -m reg -i -f", text)
+        patterns = [ln for ln in text.splitlines() if not ln.startswith("#")]
+        self.assertIn("sqlmap/", patterns)
+        self.assertFalse(any(p.startswith("(?i)") for p in patterns))
+        self.assertFalse(any("union" in p for p in patterns))           # payloads are not User-Agents
+
+    def test_crs_anomaly_scoring(self):
+        sigs = export.select("low")
+        text = export.modsecurity(sigs, action="crs")
+        starts = [ln for ln in text.splitlines() if ln.startswith("SecRule")]
+        self.assertEqual(len(starts), len(sigs))
+        self.assertEqual(text.count("setvar:'tx.inbound_anomaly_score_pl1=+%{tx."), len(sigs))
+        self.assertNotIn("deny", text)
+        self.assertIn("tx.critical_anomaly_score", next(ln for ln in starts if "hexstrike.http_ua" in ln))
+        self.assertIn("tag:'OWASP/A05:2025'", text)
+        spoof = text[text.index("client.spoofed_browser"):].splitlines()[:3]
+        self.assertIn('"!@rx (?i)', spoof[1])
+        self.assertIn('SecRule &REQUEST_HEADERS:Accept-Language "@eq 0"', spoof[2])
+        self.assertIn("setvar", spoof[2])
 
 
 class WizardTests(unittest.TestCase):

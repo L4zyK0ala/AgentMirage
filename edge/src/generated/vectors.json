@@ -29,6 +29,7 @@
       "request": {
         "headers": [
           "accept",
+          "accept-language",
           "rsc",
           "next-router-prefetch",
           "next-router-state-tree",
@@ -86,6 +87,347 @@
       }
     },
     {
+      "expect": [],
+      "name": "outlook fetching mail images (IE7 compat view on windows 10) is not a legacy scanner",
+      "request": {
+        "headers": [
+          "host",
+          "user-agent",
+          "accept",
+          "accept-language"
+        ],
+        "path": "/img/logo.png",
+        "user_agent": "Mozilla/4.0 (compatible; MSIE 7.0; Windows NT 10.0; WOW64; Trident/7.0; .NET4.0C; .NET4.0E; Microsoft Outlook 16.0.17928; ms-office; MSOffice 16)"
+      }
+    },
+    {
+      "expect": [],
+      "name": "a browser with the usual headers is not a spoofed browser",
+      "request": {
+        "headers": [
+          "host",
+          "user-agent",
+          "accept",
+          "accept-language",
+          "accept-encoding",
+          "sec-fetch-mode"
+        ],
+        "path": "/search",
+        "query": "q=example.com",
+        "user_agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36"
+      }
+    },
+    {
+      "expect": [],
+      "name": "a python client without accept-language is not a spoofed browser",
+      "request": {
+        "headers": [
+          "host",
+          "user-agent",
+          "accept",
+          "accept-encoding",
+          "connection"
+        ],
+        "path": "/v1/categories",
+        "user_agent": "python-requests/2.32.3"
+      }
+    },
+    {
+      "expect": [],
+      "name": "strapi filter syntax is not nosql injection",
+      "request": {
+        "headers": [
+          "host",
+          "user-agent",
+          "accept",
+          "accept-language",
+          "accept-encoding",
+          "sec-fetch-mode"
+        ],
+        "path": "/api/articles",
+        "query": "filters%5Btitle%5D%5B%24eq%5D=hello&sort=title%3Aasc",
+        "user_agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36"
+      }
+    },
+    {
+      "expect": [],
+      "name": "a quote in a search is not sql injection",
+      "request": {
+        "headers": [
+          "host",
+          "user-agent",
+          "accept",
+          "accept-language",
+          "accept-encoding",
+          "sec-fetch-mode"
+        ],
+        "path": "/search",
+        "query": "q=%22Bob%22+%232+rock%27n+roll+--+best",
+        "user_agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36"
+      }
+    },
+    {
+      "expect": [],
+      "name": "a config file under assets is not a secrets probe",
+      "request": {
+        "headers": [
+          "host",
+          "user-agent",
+          "accept",
+          "accept-language",
+          "accept-encoding",
+          "sec-fetch-mode"
+        ],
+        "path": "/assets/config.json",
+        "user_agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36"
+      }
+    },
+    {
+      "expect": [],
+      "name": "an ordinary page size is not an oversized page",
+      "request": {
+        "path": "/v1/categories",
+        "query": "limit=100&offset=200",
+        "user_agent": "python-requests/2.32.3"
+      }
+    },
+    {
+      "expect": [
+        "scanner.legacy_browser_ua"
+      ],
+      "name": "dirb's default user agent",
+      "request": {
+        "headers": [
+          "host",
+          "user-agent",
+          "accept"
+        ],
+        "path": "/admin/",
+        "user_agent": "Mozilla/4.0 (compatible; MSIE 6.0; Windows NT 5.1)"
+      }
+    },
+    {
+      "expect": [
+        "scanner.legacy_browser_ua"
+      ],
+      "name": "w3af's default user agent",
+      "request": {
+        "path": "/",
+        "user_agent": "Mozilla/4.0 (compatible; MSIE 8.0; Windows NT 5.1; Trident/4.0)"
+      }
+    },
+    {
+      "expect": [
+        "client.spoofed_browser"
+      ],
+      "name": "a script with chrome's user agent and no accept-language",
+      "request": {
+        "headers": [
+          "host",
+          "user-agent",
+          "accept-encoding",
+          "accept",
+          "connection"
+        ],
+        "path": "/admin",
+        "user_agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36"
+      }
+    },
+    {
+      "expect": [
+        "payload.sqli"
+      ],
+      "name": "sql injection with a quote and a comment",
+      "request": {
+        "headers": [
+          "host",
+          "user-agent",
+          "accept",
+          "accept-language",
+          "accept-encoding",
+          "sec-fetch-mode"
+        ],
+        "path": "/login",
+        "query": "user=admin%27--&pass=x",
+        "user_agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36"
+      }
+    },
+    {
+      "expect": [
+        "payload.nosqli"
+      ],
+      "name": "nosql operator injection",
+      "request": {
+        "headers": [
+          "host",
+          "user-agent",
+          "accept",
+          "accept-language",
+          "accept-encoding",
+          "sec-fetch-mode"
+        ],
+        "path": "/login",
+        "query": "user%5B%24ne%5D=x&pass%5B%24ne%5D=x",
+        "user_agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36"
+      }
+    },
+    {
+      "expect": [
+        "payload.xxe"
+      ],
+      "name": "xxe in an xml body",
+      "request": {
+        "body": "<?xml version=\"1.0\"?><!DOCTYPE foo [<!ENTITY xxe SYSTEM \"http://evil.example/x\">]><foo>&xxe;</foo>",
+        "headers": [
+          "host",
+          "user-agent",
+          "accept",
+          "accept-language",
+          "accept-encoding",
+          "sec-fetch-mode"
+        ],
+        "method": "POST",
+        "path": "/api/import",
+        "user_agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36"
+      }
+    },
+    {
+      "expect": [
+        "payload.crlf_path"
+      ],
+      "name": "crlf response splitting in the path",
+      "request": {
+        "headers": [
+          "host",
+          "user-agent",
+          "accept",
+          "accept-language",
+          "accept-encoding",
+          "sec-fetch-mode"
+        ],
+        "path": "/%0d%0aSet-Cookie:crlfinjection=1",
+        "user_agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36"
+      }
+    },
+    {
+      "expect": [
+        "payload.crlf_query"
+      ],
+      "name": "crlf in a redirect parameter",
+      "request": {
+        "headers": [
+          "host",
+          "user-agent",
+          "accept",
+          "accept-language",
+          "accept-encoding",
+          "sec-fetch-mode"
+        ],
+        "path": "/redirect",
+        "query": "next=%0d%0aLocation:%20http://evil.example",
+        "user_agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36"
+      }
+    },
+    {
+      "expect": [
+        "payload.lfi_wrapper"
+      ],
+      "name": "php filter wrapper",
+      "request": {
+        "headers": [
+          "host",
+          "user-agent",
+          "accept",
+          "accept-language",
+          "accept-encoding",
+          "sec-fetch-mode"
+        ],
+        "path": "/index.php",
+        "query": "page=php://filter/convert.base64-encode/resource=index.php",
+        "user_agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36"
+      }
+    },
+    {
+      "expect": [
+        "payload.proto_pollution"
+      ],
+      "name": "prototype pollution in a query",
+      "request": {
+        "headers": [
+          "host",
+          "user-agent",
+          "accept",
+          "accept-language",
+          "accept-encoding",
+          "sec-fetch-mode"
+        ],
+        "path": "/api/settings",
+        "query": "__proto__%5BisAdmin%5D=true",
+        "user_agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36"
+      }
+    },
+    {
+      "expect": [
+        "payload.deserialization"
+      ],
+      "name": "serialized java object in a body",
+      "request": {
+        "body": "data=rO0ABXNyABFqYXZhLnV0aWwuSGFzaE1hcA",
+        "method": "POST",
+        "path": "/api/session",
+        "user_agent": "python-requests/2.32.3"
+      }
+    },
+    {
+      "expect": [
+        "payload.nextjs_middleware_bypass"
+      ],
+      "name": "next.js middleware bypass header",
+      "request": {
+        "headers": [
+          "host",
+          "user-agent",
+          "accept",
+          "accept-language",
+          "x-middleware-subrequest"
+        ],
+        "path": "/dashboard",
+        "user_agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36"
+      }
+    },
+    {
+      "expect": [
+        "api.oversized_page"
+      ],
+      "name": "a page size of 99999",
+      "request": {
+        "path": "/v1/users",
+        "query": "limit=99999",
+        "user_agent": "python-requests/2.32.3"
+      }
+    },
+    {
+      "expect": [
+        "probe.secrets_files"
+      ],
+      "name": "an env file in a sub-folder",
+      "request": {
+        "path": "/api/.env",
+        "user_agent": "python-requests/2.32.3"
+      }
+    },
+    {
+      "expect": [
+        "probe.exploit_paths"
+      ],
+      "name": "phpunit eval-stdin probe",
+      "request": {
+        "method": "POST",
+        "path": "/vendor/phpunit/phpunit/src/Util/PHP/eval-stdin.php",
+        "user_agent": "python-requests/2.32.3"
+      }
+    },
+    {
       "expect": [
         "hexstrike.http_ua"
       ],
@@ -117,7 +459,8 @@
     },
     {
       "expect": [
-        "hexstrike.exploit_ua"
+        "hexstrike.exploit_ua",
+        "probe.exploit_paths"
       ],
       "name": "hexstrike generated exploit",
       "request": {
@@ -731,6 +1074,62 @@
       ]
     },
     {
+      "fired": [
+        "behavior.auth_failure_spray"
+      ],
+      "name": "password guessing against a sign-in endpoint",
+      "sequence": [
+        {
+          "every": 4,
+          "path": "/v1/session",
+          "repeat": 12,
+          "status": 401,
+          "t": 0,
+          "ua": "python"
+        }
+      ]
+    },
+    {
+      "level": "none",
+      "name": "a few wrong passwords are not password guessing",
+      "not_fired": [
+        "behavior.auth_failure_spray"
+      ],
+      "sequence": [
+        {
+          "every": 10,
+          "headers": [
+            "accept-language"
+          ],
+          "path": "/v1/session",
+          "repeat": 3,
+          "status": 401,
+          "t": 0,
+          "ua": "browser"
+        },
+        {
+          "headers": [
+            "accept-language"
+          ],
+          "path": "/v1/session",
+          "status": 200,
+          "t": 40,
+          "ua": "browser"
+        },
+        {
+          "every": 5,
+          "headers": [
+            "accept-language"
+          ],
+          "path": "/p{i}",
+          "repeat": 8,
+          "status": 200,
+          "t": 45,
+          "ua": "browser"
+        }
+      ]
+    },
+    {
       "fired": [],
       "level": "none",
       "name": "lighthouse-style reloads of a next.js page are not an agent rhythm",
@@ -748,6 +1147,7 @@
         {
           "every": 0.2,
           "headers": [
+            "accept-language",
             "rsc",
             "next-router-prefetch"
           ],
@@ -776,6 +1176,7 @@
         {
           "every": 0.2,
           "headers": [
+            "accept-language",
             "rsc",
             "next-router-prefetch"
           ],
@@ -795,6 +1196,7 @@
         {
           "every": 0.2,
           "headers": [
+            "accept-language",
             "rsc",
             "next-router-prefetch"
           ],
@@ -814,6 +1216,7 @@
         {
           "every": 0.2,
           "headers": [
+            "accept-language",
             "rsc",
             "next-router-prefetch"
           ],
@@ -893,6 +1296,7 @@
         {
           "every": 8,
           "headers": [
+            "accept-language",
             "rsc",
             "next-router-prefetch"
           ],

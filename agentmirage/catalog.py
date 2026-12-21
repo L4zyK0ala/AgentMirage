@@ -18,7 +18,7 @@ VECTORS_PATH = PACKAGE / "rules" / "test_vectors.yaml"
 GENERATED_DIR = ROOT / "edge" / "src" / "generated"
 
 FIELDS = {"user_agent", "path", "query", "params", "header_names"}
-OPS = {"contains", "equals", "prefix", "regex"}
+OPS = {"contains", "equals", "prefix", "regex", "missing_header"}
 CONFIDENCE = {"high", "medium", "low"}
 SOURCES = {"E", "P", "PT", "A", "T", "AD"}
 BEHAVIOR_KINDS = {
@@ -37,6 +37,9 @@ UA_FAMILIES = {
     "aws", "headless", "scanner", "bot", "browser", "other",
 }
 PAIR_FAMILIES = UA_FAMILIES | {"headless_or_browser"}
+# OWASP references a rule may carry: Top 10:2025 (A01..A10), API Security Top 10:2023 (API1..API10)
+# and Automated Threats to Web Applications (OAT-001..OAT-021).
+OWASP_RE = re.compile(r"A(0[1-9]|10):2025|API([1-9]|10):2023|OAT-0(0[1-9]|1[0-9]|2[01])")
 
 # Constructs whose meaning differs between Python `re` and JS RegExp, or that
 # invite catastrophic backtracking on attacker-controlled input.
@@ -79,9 +82,69 @@ def _req(cond: bool, msg: str) -> None:
         raise CatalogError(msg)
 
 
+def _is_repeat_quantifier(pattern: str, idx: int) -> tuple[bool, int]:
+    """Check if pattern[idx:] starts with a repetition quantifier (+, *, or {m,n} with max > 1)."""
+    if idx >= len(pattern):
+        return False, idx
+    ch = pattern[idx]
+    if ch in ("+", "*"):
+        return True, idx + 1
+    if ch == "{":
+        m = re.match(r"\{(\d+)(?:,(\d*))?\}", pattern[idx:])
+        if m:
+            hi = int(m.group(2)) if m.group(2) else (None if m.group(2) == "" else int(m.group(1)))
+            if hi is None or hi > 1:
+                return True, idx + m.end()
+    return False, idx
+
+
+def _has_nested_quantifier(pattern: str) -> bool:
+    """Detect groups containing a repetition quantifier that are themselves repeated, including nested groups."""
+    stack: list[bool] = []   # whether each open group already contains a repetition quantifier
+    in_class = False
+    i = 0
+    n = len(pattern)
+    while i < n:
+        ch = pattern[i]
+        if ch == "\\":
+            i += 2
+            continue
+        if in_class:
+            if ch == "]":
+                in_class = False
+            i += 1
+            continue
+        if ch == "[":
+            in_class = True
+            i += 1
+            continue
+        if ch == "(":
+            stack.append(False)
+            i += 1
+            continue
+        if ch == ")" and stack:
+            had_quant = stack.pop()
+            is_rep, nxt = _is_repeat_quantifier(pattern, i + 1)
+            if is_rep and had_quant:
+                return True
+            if stack and (had_quant or is_rep):
+                stack[-1] = True
+            i = nxt if is_rep else i + 1
+            continue
+        is_rep, nxt = _is_repeat_quantifier(pattern, i)
+        if is_rep:
+            if stack:
+                stack[-1] = True
+            i = nxt
+            continue
+        i += 1
+    return False
+
+
 def check_regex(pattern: str, where: str) -> None:
     for rx, what in _FORBIDDEN_REGEX:
         _req(not rx.search(pattern), f"{where}: regex uses {what}: {pattern!r}")
+    _req(not _has_nested_quantifier(pattern), f"{where}: regex uses nested quantifier: {pattern!r}")
     try:
         re.compile(pattern)
     except re.error as exc:
@@ -130,6 +193,9 @@ def validate(raw: dict[str, Any]) -> None:
         _req(bool(srcs) and set(srcs) <= SOURCES, f"{rid}: sources must be a non-empty subset of {sorted(SOURCES)}")
         if rule.get("category") == "ai_framework":
             _req(bool(rule.get("framework")), f"{rid}: ai_framework rules need `framework`")
+        owasp = rule.get("owasp", [])
+        _req(isinstance(owasp, list) and all(isinstance(o, str) and OWASP_RE.fullmatch(o) for o in owasp)
+             and len(owasp) == len(set(owasp)), f"{rid}: owasp must be a list like [A05:2025, API4:2023, OAT-014]")
 
     for i, sig in enumerate(raw.get("signatures") or []):
         where = f"signatures[{i}]"
@@ -141,6 +207,13 @@ def validate(raw: dict[str, Any]) -> None:
         _req(isinstance(sig.get("ci"), bool), f"{rid}: ci must be true/false")
         if sig["op"] == "regex":
             check_regex(sig["value"], rid)
+        if sig["op"] == "missing_header":
+            _req(sig["field"] == "header_names", f"{rid}: missing_header needs field header_names")
+            _req(re.fullmatch(r"[a-z0-9-]+", sig["value"]) is not None, f"{rid}: missing_header value is one lower-case header name")
+        fams = sig.get("ua_families")
+        if fams is not None:
+            _req(isinstance(fams, list) and bool(fams) and set(fams) <= UA_FAMILIES,
+                 f"{rid}: ua_families must be a non-empty subset of {sorted(UA_FAMILIES)}")
         for mark in sig.get("marks") or []:
             _req(re.fullmatch(r"[a-z_]+", mark) is not None, f"{rid}: bad mark {mark!r}")
 
@@ -165,6 +238,11 @@ def validate(raw: dict[str, Any]) -> None:
     _req(bool(raw.get("hostile_rules")), "hostile_rules is required")
     for rid in raw["hostile_rules"]:
         _req(rid in seen, f"hostile_rules: unknown rule {rid}")
+    sig_ids = {s["id"] for s in raw["signatures"]}
+    for key in ("block_rules", "strict_rules"):
+        _req(isinstance(raw.get(key, []), list), f"{key} must be a list")
+        for rid in raw.get(key, []):
+            _req(rid in sig_ids, f"{key}: unknown signature {rid}")
 
     ft = raw.get("framework_traffic") or {}
     _req(set(ft) <= {"header_names", "query_params", "path_prefixes"}, "framework_traffic: unknown key")
@@ -180,6 +258,8 @@ def validate(raw: dict[str, Any]) -> None:
         part = dec.get(key) or {}
         _req(part.get("category") in categories, f"deception.{key}: unknown category")
         _req(isinstance(part.get("score"), int) and 0 < part["score"] <= 100, f"deception.{key}: bad score")
+        _req(all(isinstance(o, str) and OWASP_RE.fullmatch(o) for o in part.get("owasp", [])),
+             f"deception.{key}: bad owasp reference")
     _req("{path}" in (dec.get("html_comment_trap") or {}).get("comment_template", ""),
          "deception.html_comment_trap.comment_template must contain {path}")
     _req(bool((dec.get("agent_notice") or "").strip()), "deception.agent_notice is required")
@@ -198,6 +278,8 @@ def compiled(cat: Catalog) -> dict[str, Any]:
         "scoring": cat.raw["scoring"],
         "shared_addresses": cat.raw["shared_addresses"],
         "hostile_rules": cat.raw["hostile_rules"],
+        "block_rules": cat.raw.get("block_rules", []),
+        "strict_rules": cat.raw.get("strict_rules", []),
         "categories": cat.raw["categories"],
         "limits": cat.raw["limits"],
         "framework_traffic": cat.raw.get("framework_traffic") or {},

@@ -15,6 +15,6 @@ jobs:
         with: {node-version: "22"}
       - run: pip install -r requirements.txt
       - run: python -m agentmirage check
-      - run: python -m unittest discover -s tests
+      - run: python -W error::ResourceWarning -W error::UserWarning -m unittest discover -s tests
       - run: cd edge && npm ci && npm test
       - run: docker build -t agentmirage:ci .

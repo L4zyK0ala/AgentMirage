@@ -25,7 +25,7 @@ class CatalogTests(unittest.TestCase):
             catalog.validate(raw)
 
     def test_rejects_non_portable_regex(self):
-        for pat in ["(?<=a)b", "(?P<x>a)", "(?i)abc", r"(a)\1", r"\Aabc", "(a+)+"]:
+        for pat in ["(?<=a)b", "(?P<x>a)", "(?i)abc", r"(a)\1", r"\Aabc", "(a+)+", "((a+)|b)+", "(a{1,5})+"]:
             with self.subTest(pat=pat):
                 def m(raw, pat=pat):
                     raw["signatures"][0].update(op="regex", value=pat)

@@ -10,10 +10,14 @@ bound to a LAN address. It opens the database read-only and writes files next to
 from __future__ import annotations
 
 import asyncio
+import base64
+import csv
+import io
 import ipaddress
 import json
 import logging
 import os
+import hmac
 import secrets
 import time
 from pathlib import Path
@@ -22,7 +26,7 @@ from urllib.parse import urlencode
 
 from aiohttp import web
 
-from . import bots, catalog, env, feeds, game_page, notify, pages, settings, store
+from . import blocklist, bots, catalog, env, feeds, game_page, notify, pages, settings, store, syslog_out
 from .engine import Rules
 from .i18n import t
 from .store import connect, soc, summary
@@ -35,6 +39,7 @@ CRAWLERS = web.AppKey("crawlers", asyncio.Task)
 FEEDS = web.AppKey("feeds", asyncio.Task)
 FEED_RUN = web.AppKey("feed_run", dict)
 HOSTS = web.AppKey("hosts", set)
+ADMIN_TOKEN = web.AppKey("admin_token", str)
 PAGE_HEADERS = {
     "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; "
                                "form-action 'self'; frame-ancestors 'none'",
@@ -145,6 +150,7 @@ def make_app(db_path: str, mode: str, config_path: str | None = None, background
     settings_path = data_dir / settings.FILE_NAME
     crawlers_path = data_dir / bots.FILE_NAME
     feeds_path = data_dir / feeds.FILE_NAME
+    settings_lock = asyncio.Lock()
 
     def known_sigs() -> list[dict[str, Any]]:
         """The catalog's signatures and the markers approved so far: a finding either covers is not proposed."""
@@ -157,6 +163,7 @@ def make_app(db_path: str, mode: str, config_path: str | None = None, background
     engine_rules = Rules(compiled)
     policy = bots.Policy.load()
     app[HOSTS] = {h.strip().lower() for h in env("CONSOLE_HOSTS", "").split(",") if h.strip()}
+    app[ADMIN_TOKEN] = env("ADMIN_TOKEN") or ""
 
     def hours_of(request: web.Request) -> int:
         try:
@@ -201,7 +208,7 @@ def make_app(db_path: str, mode: str, config_path: str | None = None, background
         config, _, eff = state()
         ctx = ctx_for(request, eff)
         q = request.query
-        filters = {k: q.get(k, "")[:120] for k in ("result", "site", "level", "ip", "rule", "country")}
+        filters = {k: q.get(k, "")[:120] for k in ("q", "result", "site", "level", "ip", "rule", "country", "method", "status")}
         try:
             page = max(1, int(q.get("page", "1")))
         except ValueError:
@@ -209,6 +216,46 @@ def make_app(db_path: str, mode: str, config_path: str | None = None, background
         per = 100
         rows, total = db_read(lambda db: store.events(db, ctx.hours, limit=per, offset=(page - 1) * per, **filters))
         return html(pages.events_page(ctx, rows, total, filters, list(eff["sites"]), page, per))
+
+    async def events_export(request: web.Request) -> web.Response:
+        fmt = request.match_info["fmt"]
+        if fmt not in ("csv", "jsonl"):
+            raise web.HTTPNotFound()
+        q = request.query
+        filters = {k: q.get(k, "")[:120] for k in ("q", "result", "site", "level", "ip", "rule", "country", "method", "status")}
+        rows, _ = db_read(lambda db: store.events(db, hours_of(request), limit=5000, offset=0, **filters))
+        if fmt == "jsonl":
+            lines = [json.dumps({**r, "outcome": store.outcome(r),
+                                 "hits": json.loads(r.get("hits") or "[]"),
+                                 "scored": json.loads(r.get("scored") or "[]")}, ensure_ascii=False)
+                     for r in rows]
+            return web.Response(
+                text="\n".join(lines) + ("\n" if lines else ""),
+                content_type="application/x-ndjson",
+                headers={"Content-Disposition": 'attachment; filename="agentmirage-events.jsonl"',
+                         "Cache-Control": "no-store"},
+            )
+        buf = io.StringIO()
+        cols = ("ts", "outcome", "level", "points", "ip", "country", "site", "method", "path", "status", "category", "scored", "ua")
+        w = csv.writer(buf)
+        w.writerow(cols)
+
+        def safe_csv(v: Any) -> str:
+            s = "" if v is None else str(v)
+            return "'" + s if s[:1] in ("=", "+", "-", "@", "\t", "\r") else s
+
+        for r in rows:
+            scored = ",".join(json.loads(r.get("scored") or "[]"))
+            vals = [r["ts"], store.outcome(r), r["level"], r["points"], r["ip"], r.get("country") or "",
+                    r.get("site") or "", r.get("method") or "", r.get("path") or "", r.get("status") or "",
+                    r.get("category") or "", scored, r.get("ua") or ""]
+            w.writerow([safe_csv(v) for v in vals])
+        return web.Response(
+            text=buf.getvalue(),
+            content_type="text/csv",
+            headers={"Content-Disposition": 'attachment; filename="agentmirage-events.csv"',
+                     "Cache-Control": "no-store"},
+        )
 
     async def clients(request: web.Request) -> web.Response:
         _, _, eff = state()
@@ -292,38 +339,61 @@ def make_app(db_path: str, mode: str, config_path: str | None = None, background
             back = "/"
         if not same_origin(request) or not secrets.compare_digest(str(form.get("token", "")), token):
             raise web.HTTPForbidden(text="This change did not come from the console page. Reload it and try again.\n")
-        config, st, eff = state()
-        who = request.remote or "?"
-        do = str(form.get("do", ""))
-        if do == "feed_run":
-            started = not app[FEED_RUN]["running"]
-            if started:
-                asyncio.get_running_loop().create_task(feed_run(app, known_sigs))
-            msg = t("Scan started; reload the page in a minute.", "Tarama başladı; bir dakika sonra sayfayı yenileyin.") \
-                if started else t("A scan is already running.", "Zaten bir tarama sürüyor.")
-            raise web.HTTPSeeOther(back + ("&" if "?" in back else "?") + urlencode({"msg": msg}))
-        if do == "telegram_now":
-            text = db_read(lambda db: notify.daily_text(db, notify.yesterday(time.time()), eff["mode"],
-                                                        feeds.digest_line(feeds_path)))
-            msg = (t("Yesterday's summary was sent to Telegram.", "Dünün özeti Telegram'a gönderildi.")
-                   if await notify.send(text) else
-                   t("!Telegram did not take the message. Check the token and the chat id; the reason is in the admin log.",
-                     "!Telegram mesajı kabul etmedi. Token ve sohbet kimliğini kontrol edin; nedeni admin logunda."))
-            raise web.HTTPSeeOther(back + ("&" if "?" in back else "?") + urlencode({"msg": msg}))
-        try:
-            if do.startswith("feed_"):
-                msg = feeds.decide(feeds_path, st, do, form, who)
+        async with settings_lock:
+            config, st, eff = state()
+            who = request.remote or "?"
+            do = str(form.get("do", ""))
+            if do == "feed_run":
+                started = not app[FEED_RUN]["running"]
+                if started:
+                    asyncio.get_running_loop().create_task(feed_run(app, known_sigs))
+                msg = t("Scan started; reload the page in a minute.", "Tarama başladı; bir dakika sonra sayfayı yenileyin.") \
+                    if started else t("A scan is already running.", "Zaten bir tarama sürüyor.")
+                raise web.HTTPSeeOther(back + ("&" if "?" in back else "?") + urlencode({"msg": msg}))
+            if do == "syslog_test":
+                cfg = syslog_out.SyslogConfig.from_dict(eff["syslog"])
+                ok, detail = await asyncio.get_running_loop().run_in_executor(
+                    None, lambda: syslog_out.SyslogSender().send_test(cfg))
+                msg = detail if ok else "!" + detail
+                raise web.HTTPSeeOther(back + ("&" if "?" in back else "?") + urlencode({"msg": msg}))
+            if do == "telegram_now":
+                text = db_read(lambda db: notify.daily_text(db, notify.yesterday(time.time()), eff["mode"],
+                                                            feeds.digest_line(feeds_path)))
+                msg = (t("Yesterday's summary was sent to Telegram.", "Dünün özeti Telegram'a gönderildi.")
+                       if await notify.send(text) else
+                       t("!Telegram did not take the message. Check the token and the chat id; the reason is in the admin log.",
+                         "!Telegram mesajı kabul etmedi. Token ve sohbet kimliğini kontrol edin; nedeni admin logunda."))
+                raise web.HTTPSeeOther(back + ("&" if "?" in back else "?") + urlencode({"msg": msg}))
+            try:
+                if do.startswith("feed_"):
+                    msg = feeds.decide(feeds_path, st, do, form, who)
+                else:
+                    msg = apply_action(do, form, st, eff, config, who, rule_ids, {c.name for c in policy.crawlers})
+            except ValueError as exc:
+                msg = "!" + str(exc)
             else:
-                msg = apply_action(do, form, st, eff, config, who, rule_ids, {c.name for c in policy.crawlers})
-        except ValueError as exc:
-            msg = "!" + str(exc)
-        else:
-            st.save(settings_path)
+                st.save(settings_path)
         sep = "&" if "?" in back else "?"
         raise web.HTTPSeeOther(back + sep + urlencode({"msg": msg}))
 
     async def api(request: web.Request) -> web.Response:
         return web.json_response(db_read(lambda db: summary(db, hours_of(request))), headers={"Cache-Control": "no-store"})
+
+    feed_token = env("FEED_TOKEN")
+
+    async def feed(request: web.Request) -> web.Response:
+        """The blocked addresses (blocklist.py) for a load balancer, WAF or firewall to pull."""
+        fmt = request.match_info["fmt"]
+        if fmt not in blocklist.FORMATS:
+            raise web.HTTPNotFound()
+        if feed_token:
+            given = request.headers.get("Authorization", "").removeprefix("Bearer ").strip() or request.query.get("token", "")
+            if not hmac.compare_digest(given.encode(), feed_token.encode()):
+                return web.Response(status=401, text="token required\n", headers={"WWW-Authenticate": "Bearer"})
+        doc = blocklist.load(data_dir / blocklist.FILE_NAME)
+        ctype = "application/json" if fmt == "json" else "text/plain"
+        return web.Response(text=blocklist.render(doc, fmt, time.time()), content_type=ctype,
+                            headers={"Cache-Control": "no-store"})
 
     async def healthz(_: web.Request) -> web.Response:
         return web.Response(text="ok\n")
@@ -346,7 +416,9 @@ def make_app(db_path: str, mode: str, config_path: str | None = None, background
                           ("/game", game_view), ("/settings", settings_view)):
         app.router.add_get(path, handler)
     app.router.add_post("/action", action)
+    app.router.add_get("/events/export.{fmt}", events_export)
     app.router.add_get("/api/summary", api)
+    app.router.add_get("/feed/blocked.{fmt}", feed)
     app.router.add_get("/healthz", healthz)
     return app
 
@@ -359,10 +431,30 @@ def _valid_net(text: str) -> bool:
         return False
 
 
+def _auth_ok(request: web.Request, expected: str) -> bool:
+    """Check optional AGENTMIRAGE_ADMIN_TOKEN via Bearer or HTTP Basic Auth (password or username)."""
+    auth = request.headers.get("Authorization", "")
+    if auth.startswith("Bearer "):
+        return hmac.compare_digest(auth[7:].strip().encode(), expected.encode())
+    if auth.startswith("Basic "):
+        try:
+            raw = base64.b64decode(auth[6:].strip(), validate=True).decode("utf-8", "replace")
+        except (ValueError, UnicodeDecodeError):
+            return False
+        user, _, pw = raw.partition(":")
+        return hmac.compare_digest(pw.encode(), expected.encode()) or hmac.compare_digest(user.encode(), expected.encode())
+    return False
+
+
 @web.middleware
 async def _guard(request: web.Request, handler):
     if request.path != "/healthz" and not host_ok(request.host or "", request.app[HOSTS]):
         return web.Response(status=421, text="Unknown host for this console.\n")
+    admin_token = request.app[ADMIN_TOKEN]
+    if admin_token and request.path != "/healthz" and not request.path.startswith("/feed/"):
+        if not _auth_ok(request, admin_token):
+            return web.Response(status=401, text="Authentication required.\n",
+                                headers={"WWW-Authenticate": 'Basic realm="AgentMirage"', "Cache-Control": "no-store"})
     return await handler(request)
 
 
@@ -471,6 +563,32 @@ def apply_action(do: str, form, st: settings.Settings, eff: dict[str, Any], conf
         st.note("game", value, who, now)
         return t(f"Game trap: {value}. The proxy applies it within 15 s.",
                  f"Oyun tuzağı {'açıldı' if st.game else 'kapatıldı'}. Proxy 15 sn içinde uygular.")
+    if do == "syslog":
+        host = str(form.get("host", "")).strip()[:255]
+        if not host or value == "off":
+            st.syslog = {"host": ""}
+            st.note("syslog", "off", who, now)
+            return t("Syslog export disabled.", "Syslog dışa aktarımı kapatıldı.")
+        try:
+            port = int(str(form.get("port", "514")).strip())
+        except ValueError as exc:
+            raise ValueError(t("Port must be a number between 1 and 65535.", "Port 1 ile 65535 arasında bir sayı olmalı.")) from exc
+        if not (1 <= port <= 65535):
+            raise ValueError(t("Port must be between 1 and 65535.", "Port 1 ile 65535 arasında olmalı."))
+        proto = str(form.get("proto", "udp")).lower()
+        fmt = str(form.get("fmt", "cef")).lower()
+        min_level = str(form.get("min_level", "none")).lower()
+        if proto not in syslog_out.PROTOS:
+            raise ValueError(t("Protocol must be udp or tcp.", "Protokol udp veya tcp olmalı."))
+        if fmt not in syslog_out.FORMATS:
+            raise ValueError(t("Format must be cef, rfc5424 or json.", "Biçim cef, rfc5424 veya json olmalı."))
+        if min_level not in syslog_out.MIN_LEVELS:
+            raise ValueError(t("Unknown minimum severity.", "Bilinmeyen en düşük önem düzeyi."))
+        cfg = syslog_out.SyslogConfig(host=host, port=port, proto=proto, fmt=fmt, min_level=min_level)
+        st.syslog = cfg.to_dict()
+        st.note("syslog", f"{proto}://{host}:{port} ({fmt}, {min_level}+)", who, now)
+        return t(f"Syslog export saved ({fmt.upper()} over {proto.upper()} to {host}:{port}). Applies within 15 s.",
+                 f"Syslog dışa aktarımı kaydedildi ({host}:{port}, {proto.upper()}/{fmt.upper()}). 15 sn içinde uygulanır.")
     raise ValueError(t("Unknown action.", "Bilinmeyen işlem."))
 
 

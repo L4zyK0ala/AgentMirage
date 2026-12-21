@@ -11,6 +11,7 @@ each of them.
 | **Verdict** (`forward-auth`) | stays on your proxy | yes (no request body) | partly (no response codes) | no | a few config lines |
 | **Reverse proxy** (`reverse-proxy`, `tunnel`) | passes through AgentMirage | yes | yes | yes | a hop in front of the app |
 | **Cloudflare Workers** (`workers`) | passes through a Worker | yes | yes | yes | Wrangler deploys |
+| **Blocklist feed** (`/feed/blocked.txt`) | your load balancer, WAF or firewall refuses | as a result | as a result | as a result | a URL to pull |
 
 A common path: replay a week of logs, then run verdict or the reverse proxy in observe mode for
 a week, then switch to block mode.
@@ -125,6 +126,52 @@ body to the client.
 Signatures, the other behaviour rules, the per-IP score and block window, bot policies, the
 console's allow and block lists, honeytokens and the daily digest all work as with the proxy.
 
+### Envoy, Envoy Gateway, Istio (ext_authz)
+
+Envoy's HTTP `ext_authz` filter asks the verdict port the same question. Send every client header and name the
+original request in the headers AgentMirage reads:
+
+```yaml
+- name: envoy.filters.http.ext_authz
+  typed_config:
+    "@type": type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthz
+    transport_api_version: V3
+    failure_mode_allow: true            # AgentMirage down: traffic passes
+    http_service:
+      server_uri: {uri: "agentmirage:8141", cluster: agentmirage, timeout: 0.25s}
+      authorization_request:
+        allowed_headers:
+          patterns: [{safe_regex: {regex: ".*"}}]
+        headers_to_add:
+          - {key: X-Forwarded-Uri, value: "%REQ(:PATH)%"}
+          - {key: X-Forwarded-Host, value: "%REQ(:AUTHORITY)%"}
+          - {key: X-Forwarded-Method, value: "%REQ(:METHOD)%"}
+```
+
+Use `client_ip.header: x-forwarded-for` with Envoy's address in `trusted_proxies`. Istio and Envoy Gateway configure
+the same filter through their own `envoyExtAuthzHttp` provider and `SecurityPolicy` resources.
+
+### HAProxy
+
+HAProxy has no built-in forward auth. Use the `haproxy-auth-request` Lua script (set `X-Original-URI` with
+`http-request set-header X-Original-URI %[url]` first), or let HAProxy enforce the blocklist feed and the
+User-Agent markers without asking per request (below).
+
+## Blocklist feed: load balancers, firewalls, cloud WAFs
+
+Behaviour rules and traps need per-client state, so they do not export as signatures; their verdict does. The proxy
+writes the addresses it blocks everywhere to `blocklist.json` every 30 s, and the console serves them:
+
+* `/feed/blocked.txt`: one address per line (FortiGate external threat feed, Palo Alto EDL, pfSense/OPNsense URL
+  table alias, `ipset`, HAProxy `acl blocked src -f /etc/haproxy/agentmirage-blocked.lst`)
+* `/feed/blocked.nginx`: `geo $agentmirage_blocked { default 0; include agentmirage-blocked.conf; }`
+* `/feed/blocked.json`: expiry, category and frameworks, for a script that fills an AWS WAF IP set or a
+  Cloudflare IP list
+
+Allowed and shared addresses and per-site bot locks are never listed; in observe mode the text formats are empty.
+Set `AGENTMIRAGE_FEED_TOKEN` to require `Authorization: Bearer <token>` (or `?token=`). The console stays on a
+private address.
+
 ## Reverse proxy and tunnel
 
 AgentMirage forwards to your app or serves a static folder, and adds the traps. Run
@@ -152,9 +199,13 @@ See `edge/examples/pages-middleware.js` and the `workers` scenario of the wizard
 agentmirage export modsecurity --min-confidence high --action pass > agentmirage.conf
 agentmirage export nginx-map > agentmirage-ua.map
 agentmirage export regex > agentmirage-signatures.tsv     # FortiWeb, F5, cloud WAF custom signatures
+agentmirage export haproxy > /etc/haproxy/agentmirage-ua.lst
+agentmirage export modsecurity --min-confidence medium --action crs > plugins/agentmirage-before.conf
 ```
 
-These are per-request markers only. Start with `--action pass` (log only).
+These are per-request markers only. Start with `--action pass` (log only). With the OWASP Core Rule Set, `--action
+crs` adds each marker's points to CRS's inbound anomaly score (100 points = critical, 40 = error, 20 = warning)
+instead of deciding alone; install it as a CRS v4 plugin. Every rule carries `OWASP/...` tags; see OWASP.md.
 
 ## Logs only
 

@@ -27,6 +27,8 @@ the validator rejects nested quantifiers (attacker-controlled input, ReDoS).
   window is kept per site. Attackers stay locked out everywhere; someone who opened the site with curl does not lose
   the API next to it.
 * On a site with `bots: hostile` or `bots: block`, one request that matches a rule in `hostile_rules` is refused whatever the score.
+* On a site with `bots: block` the same holds for `block_rules` (a script claiming to be a browser), and on a site with
+  `payloads: refuse` for `strict_rules` (attack payloads), except under its `payload_exempt` paths.
 * `traffic_daily` counts every request per day, site and kind of client, and how many clients reached 1, 10, 100, 1,000
   and 10,000 requests that day. The counts per address stay in memory for the current day.
 * A client's category is the most specific one any of its hits carries:

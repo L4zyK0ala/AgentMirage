@@ -33,7 +33,7 @@ from .console import (
     ranges,
     sev_chip,
 )
-from . import store
+from . import store, tz_label
 from .i18n import lang, t
 
 WORLD = Path(__file__).parent / "data" / "world.json"
@@ -103,96 +103,140 @@ ICONS = {
 }
 
 
-def nav() -> list[tuple[str, str, str]]:
-    return [("overview", "/", t("Overview", "Genel bakış")), ("events", "/events", t("Events", "Olaylar")),
-            ("clients", "/clients", t("Clients", "İstemciler")), ("rules", "/rules", t("Rules", "Kurallar")),
+def nav_groups() -> list[tuple[str, list[tuple[str, str, str]]]]:
+    return [
+        (t("Monitor", "İzleme"), [
+            ("overview", "/", t("Overview", "Genel bakış")),
+            ("events", "/events", t("Events & logs", "Olaylar ve loglar")),
+            ("clients", "/clients", t("Clients", "İstemciler")),
+        ]),
+        (t("WAF & Deception", "WAF ve Tuzak"), [
+            ("rules", "/rules", t("Rules", "Kurallar")),
             ("bots", "/bots", t("Bots & crawlers", "Botlar ve tarayıcılar")),
             ("proposals", "/proposals", t("Proposals", "Öneriler")),
             ("game", "/game", t("Game trap", "Oyun tuzağı")),
-            ("settings", "/settings", t("Settings", "Ayarlar"))]
+        ]),
+        (t("System", "Sistem"), [
+            ("settings", "/settings", t("Settings & SIEM", "Ayarlar ve SIEM")),
+        ]),
+    ]
+
+
+def nav() -> list[tuple[str, str, str]]:
+    return [item for _, items in nav_groups() for item in items]
 
 
 SHELL_CSS = """
-.app{display:grid;grid-template-columns:236px minmax(0,1fr);min-height:100vh}
-.side{background:var(--side);border-right:1px solid var(--line);padding:18px 12px;position:sticky;top:0;height:100vh;
-display:flex;flex-direction:column;gap:22px;overflow-y:auto}
-.side .brand{margin:0 6px}
-.side nav{display:flex;flex-direction:column;gap:2px}
-.side nav a{display:flex;align-items:center;gap:11px;padding:9px 12px;border-radius:6px;color:var(--text-2);
-text-decoration:none;font:500 13px/1.2 var(--sans)}
-.side nav a:hover{background:var(--panel-2);color:var(--text)}
-.side nav a[aria-current]{background:var(--accent-dim);color:var(--text);box-shadow:inset 3px 0 0 var(--accent)}
-.side nav svg{width:17px;height:17px;flex:none;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
-.side .foot{margin-top:auto;color:var(--muted);font-size:11px;padding:0 8px;line-height:1.6}
+.app{display:grid;grid-template-columns:252px minmax(0,1fr);min-height:100vh}
+.side{background:linear-gradient(180deg,var(--side),#0f172a);border-right:1px solid var(--side-line);padding:20px 14px;
+position:sticky;top:0;height:100vh;display:flex;flex-direction:column;gap:18px;overflow-y:auto;color:var(--side-text)}
+.side .brand{margin:0 4px 4px;padding-bottom:16px;border-bottom:1px solid var(--side-line)}
+.side .brand b{color:var(--side-bright)}
+.side .brand span{color:var(--side-muted)}
+.side nav{display:flex;flex-direction:column;gap:14px}
+.nav-grp{display:flex;flex-direction:column;gap:2px}
+.nav-lbl{font:600 10px/1 var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--side-muted);padding:0 12px 6px}
+.side nav a{display:flex;align-items:center;gap:11px;padding:9px 12px;border-radius:8px;color:var(--side-text);
+text-decoration:none;font:500 13px/1.2 var(--sans);transition:background .15s,color .15s}
+.side nav a:hover{background:rgba(255,255,255,.06);color:var(--side-bright)}
+.side nav a[aria-current]{background:rgba(56,189,248,.14);color:var(--side-bright);box-shadow:inset 3px 0 0 var(--accent-2);font-weight:600}
+.side nav svg{width:17px;height:17px;flex:none;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;opacity:.85}
+.side nav a[aria-current] svg{color:var(--accent-2);opacity:1}
+.side .foot{margin-top:auto;background:var(--side-2);border:1px solid var(--side-line);border-radius:8px;
+color:var(--side-muted);font-size:11px;padding:10px 12px;line-height:1.65}
+.side .foot .num{color:var(--side-text)}
 .main{min-width:0;padding:0 28px 40px}
-.head{display:flex;align-items:center;gap:14px 18px;padding:16px 0;border-bottom:1px solid var(--line);flex-wrap:wrap;margin-bottom:18px}
-.head h1{margin:0 auto 0 0;font:600 19px/1.2 var(--sans);letter-spacing:.01em}
-.head h1 small{display:block;color:var(--muted);font:400 12px/1.4 var(--sans);margin-top:3px}
+.head{display:flex;align-items:center;gap:14px 18px;padding:18px 0;border-bottom:1px solid var(--line);flex-wrap:wrap;margin-bottom:20px}
+.head h1{margin:0 auto 0 0;font:700 20px/1.2 var(--sans);letter-spacing:-.01em;color:var(--text)}
+.head h1 small{display:block;color:var(--muted);font:400 12.5px/1.4 var(--sans);margin-top:3px}
 .mode{position:relative}
 .mode summary{list-style:none;cursor:pointer}
 .mode summary::-webkit-details-marker{display:none}
-.mode .drop{position:absolute;right:0;top:calc(100% + 8px);z-index:5;width:330px;background:var(--panel);border:1px solid var(--line-2);
-border-radius:8px;padding:14px;box-shadow:0 12px 32px #1b253033}
-.mode .drop p{margin:0 0 12px;color:var(--text-2);font-size:12px}
-.btn,.seg{font:600 12px/1 var(--sans);border-radius:6px;padding:8px 12px;border:1px solid var(--line-2);background:var(--panel-2);
-color:var(--text);cursor:pointer;white-space:nowrap}
-.btn:hover,.seg:hover{border-color:var(--accent);color:var(--accent)}
-.btn.primary{background:var(--accent-dim);border-color:var(--accent)}
-.btn.danger{border-color:color-mix(in srgb,var(--sev-critical) 70%,transparent);background:color-mix(in srgb,var(--sev-critical) 10%,var(--panel));color:var(--sev-critical)}
-.btn.small{padding:5px 9px;font-size:11px}
+.mode .drop{position:absolute;right:0;top:calc(100% + 8px);z-index:5;width:340px;background:var(--panel);border:1px solid var(--line);
+border-radius:var(--radius);padding:16px;box-shadow:var(--shadow-lg)}
+.mode .drop p{margin:0 0 12px;color:var(--text-2);font-size:12.5px}
+.btn,.seg{font:600 12px/1 var(--sans);border-radius:7px;padding:8px 13px;border:1px solid var(--line-2);background:var(--panel);
+color:var(--text);cursor:pointer;white-space:nowrap;transition:border-color .15s,background .15s,color .15s;text-decoration:none;display:inline-flex;align-items:center;gap:6px}
+.btn:hover,.seg:hover{border-color:var(--accent);color:var(--accent);background:var(--panel-2)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn.primary:hover{background:#0369a1;border-color:#0369a1;color:#fff}
+.btn.danger{border-color:color-mix(in srgb,var(--sev-critical) 55%,transparent);background:color-mix(in srgb,var(--sev-critical) 8%,var(--panel));color:var(--sev-critical)}
+.btn.danger:hover{background:var(--sev-critical);border-color:var(--sev-critical);color:#fff}
+.btn.small{padding:5px 10px;font-size:11.5px}
 .act{display:inline-flex;gap:6px;align-items:center;margin:0}
-.segs{display:inline-flex;border:1px solid var(--line-2);border-radius:6px;overflow:hidden}
+.segs{display:inline-flex;border:1px solid var(--line-2);border-radius:7px;overflow:hidden;background:var(--panel-2)}
 .segs .act{display:flex}
 .seg{border:0;border-radius:0;background:transparent;color:var(--muted);padding:7px 11px}
-.res{display:inline-flex;align-items:center;gap:6px;font:700 12px/1 var(--sans);padding:5px 9px;border-radius:4px;white-space:nowrap;
-border:1px solid var(--line-2);background:var(--panel-2);color:var(--text)}
-.res.refused{background:var(--sev-critical);border-color:var(--sev-critical);color:#fff}
-.res.trap{border-color:var(--accent);background:var(--accent-dim);color:var(--accent)}
-.seg.on{background:var(--accent-dim);color:var(--accent);display:inline-flex;align-items:center}
-.segs.warn .seg.on{background:color-mix(in srgb,var(--sev-critical) 30%,var(--panel-2))}
-input[type=text],select{font:13px var(--mono);background:var(--panel);color:var(--text);border:1px solid var(--line-2);border-radius:6px;padding:7px 9px}
-input[type=text]:focus,select:focus,.btn:focus-visible,.seg:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
-.flash{margin:0 0 16px;padding:10px 14px;border-radius:8px;border:1px solid color-mix(in srgb,var(--sev-good) 50%,transparent);
-background:color-mix(in srgb,var(--sev-good) 12%,var(--panel));font-size:13px}
-.flash.err{border-color:color-mix(in srgb,var(--sev-critical) 60%,transparent);background:color-mix(in srgb,var(--sev-critical) 12%,var(--panel))}
-.ipl{color:var(--accent);text-decoration:none}
+.res{display:inline-flex;align-items:center;gap:5px;font:700 11px/1 var(--sans);padding:5px 9px;border-radius:999px;white-space:nowrap;
+border:1px solid var(--line);background:var(--panel-2);color:var(--text-2)}
+.res.refused{background:color-mix(in srgb,var(--sev-critical) 12%,var(--panel));border-color:color-mix(in srgb,var(--sev-critical) 40%,transparent);color:var(--sev-critical)}
+.res.trap{border-color:color-mix(in srgb,var(--accent) 45%,transparent);background:var(--accent-dim);color:var(--accent)}
+.seg.on{background:var(--panel);color:var(--accent);box-shadow:0 1px 2px rgba(15,23,42,.08);display:inline-flex;align-items:center}
+.segs.warn .seg.on{background:color-mix(in srgb,var(--sev-critical) 14%,var(--panel));color:var(--sev-critical)}
+input[type=text],input[type=search],input[type=number],select{font:12.5px var(--mono);background:var(--panel);color:var(--text);
+border:1px solid var(--line-2);border-radius:7px;padding:7px 10px;transition:border-color .15s,box-shadow .15s}
+input[type=text]:focus,input[type=search]:focus,input[type=number]:focus,select:focus,.btn:focus-visible,.seg:focus-visible,a:focus-visible{
+outline:none;border-color:var(--accent);box-shadow:0 0 0 3px rgba(2,132,199,.16)}
+.flash{margin:0 0 16px;padding:11px 15px;border-radius:var(--radius);border:1px solid color-mix(in srgb,var(--sev-good) 40%,transparent);
+background:color-mix(in srgb,var(--sev-good) 10%,var(--panel));font-size:13px;color:var(--text)}
+.flash.err{border-color:color-mix(in srgb,var(--sev-critical) 45%,transparent);background:color-mix(in srgb,var(--sev-critical) 10%,var(--panel));color:var(--sev-critical)}
+.ipl{color:var(--accent);text-decoration:none;font-weight:500}
 .ipl:hover{text-decoration:underline}
 .kv{display:grid;grid-template-columns:160px 1fr;gap:8px 16px;font-size:13px}
 .kv dt{color:var(--muted)}
 .kv dd{margin:0;min-width:0;word-break:break-word}
-.filters{display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:12px 16px;border-bottom:1px solid var(--line)}
-.pager{display:flex;gap:8px;align-items:center;justify-content:flex-end;padding:10px 16px;color:var(--muted);font-size:12px}
-.pager a{color:var(--accent)}
+/* Log explorer search & quick filters */
+.searchbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:14px 16px 10px;background:var(--panel-2);border-bottom:1px solid var(--line)}
+.searchbar .q{flex:1 1 280px;font:13px var(--sans);padding:8px 12px;background:var(--panel)}
+.filters{display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:10px 16px 12px;border-bottom:1px solid var(--line);background:var(--panel)}
+.qchips{display:flex;gap:6px;flex-wrap:wrap;align-items:center;padding:9px 16px;border-bottom:1px solid var(--line);background:var(--panel);font-size:11.5px}
+.qchip{display:inline-flex;align-items:center;gap:5px;padding:4px 10px;border-radius:999px;border:1px solid var(--line-2);
+background:var(--panel-2);color:var(--text-2);text-decoration:none;font:500 11.5px/1.2 var(--sans);transition:all .15s}
+.qchip:hover{border-color:var(--accent);color:var(--accent);background:var(--accent-dim)}
+.qchip.on{background:var(--side);border-color:var(--side);color:var(--side-bright)}
+.qchips .spacer{margin-left:auto;display:flex;gap:6px}
+.pager{display:flex;gap:10px;align-items:center;justify-content:flex-end;padding:11px 16px;color:var(--muted);font-size:12px;border-top:1px solid var(--line);background:var(--panel-2)}
+.pager a{color:var(--accent);text-decoration:none;font-weight:600}
+.pager a:hover{text-decoration:underline}
 .feed .path{max-width:520px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;word-break:normal}
 .rowact{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
 .grid.top{align-items:start}
-input[type=text]{max-width:100%;min-width:0}
+input[type=text],input[type=search]{max-width:100%;min-width:0}
 .act{flex-wrap:wrap}
-.chip{display:inline-flex;align-items:center;gap:6px;font:600 11px/1 var(--mono);padding:4px 8px;border-radius:4px;
+.chip{display:inline-flex;align-items:center;gap:6px;font:600 11px/1 var(--mono);padding:4px 9px;border-radius:999px;
 background:var(--panel-2);border:1px solid var(--line-2);color:var(--text-2);white-space:nowrap}
-.chip.on{border-color:color-mix(in srgb,var(--sev-good) 60%,transparent);color:var(--text)}
-.chip.off{border-color:color-mix(in srgb,var(--sev-critical) 60%,transparent);color:var(--text)}
+.chip.on{border-color:color-mix(in srgb,var(--sev-good) 45%,transparent);background:color-mix(in srgb,var(--sev-good) 10%,var(--panel));color:var(--sev-good)}
+.chip.off{border-color:color-mix(in srgb,var(--sev-critical) 45%,transparent);background:color-mix(in srgb,var(--sev-critical) 10%,var(--panel));color:var(--sev-critical)}
 .note{color:var(--muted);font-size:12px;margin:0;padding:12px 16px}
 .stack{display:grid;gap:14px;align-content:start}
+.form-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;align-items:end}
+.field label{display:block;font:600 10.5px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin-bottom:5px}
+.field input,.field select{width:100%}
 /* world map */
-.map{padding:10px 14px 14px}
+.map{padding:12px 16px 14px}
 .map svg{display:block;width:100%;height:auto}
-.map path{stroke:var(--panel);stroke-width:.6;fill:var(--f,#d3dae2)}
-.map path:hover{stroke:var(--text);stroke-width:1}
-.map .lg{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:10px;color:var(--muted);font-size:11px}
-.map .lg i{display:inline-block;width:22px;height:9px;border-radius:2px;background:var(--f)}
-.tbl-countries td{padding:6px 12px}
-@media (max-width:1000px){.app{grid-template-columns:1fr}.side{position:static;height:auto;padding:12px}
-.side nav{flex-direction:row;overflow-x:auto}.side .foot{display:none}.main{padding:0 16px 32px}.kv{grid-template-columns:1fr}}
+.map path{stroke:var(--panel);stroke-width:.6;fill:var(--f,#e2e8f0);transition:fill .15s}
+.map path:hover{stroke:var(--side);stroke-width:1}
+.map .lg{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px;color:var(--muted);font-size:11px}
+.map .lg i{display:inline-block;width:22px;height:9px;border-radius:3px;background:var(--f)}
+.tbl-countries td{padding:7px 12px}
+@media (max-width:1000px){.app{grid-template-columns:1fr}.side{position:static;height:auto;padding:14px}
+.side .brand{padding-bottom:10px;margin-bottom:0}.side nav{flex-direction:row;overflow-x:auto;gap:6px}
+.nav-grp{flex-direction:row;align-items:center}.nav-lbl{display:none}
+.side .foot{display:none}.main{padding:0 16px 32px}.kv{grid-template-columns:1fr}}
 """
 
 
 def shell(ctx: Ctx, active: str, title: str, subtitle: str, body: str, *, ranges_on: bool = True,
           refresh: int = 0) -> str:
-    links = "".join(
-        f'<a href="{href}"{" aria-current=page" if key == active else ""}>'
-        f'<svg viewBox="0 0 24 24" aria-hidden="true">{ICONS[key]}</svg>{_e(label)}</a>'
-        for key, href, label in nav())
+    groups_html = []
+    for grp_label, items in nav_groups():
+        links = "".join(
+            f'<a href="{href}"{" aria-current=page" if key == active else ""}>'
+            f'<svg viewBox="0 0 24 24" aria-hidden="true">{ICONS[key]}</svg>{_e(label)}</a>'
+            for key, href, label in items)
+        groups_html.append(f'<div class="nav-grp"><div class="nav-lbl">{_e(grp_label)}</div>{links}</div>')
+    nav_html = "".join(groups_html)
     tabs = ""
     if ranges_on:
         tabs = '<nav class="tabs" aria-label="{}">{}</nav>'.format(
@@ -211,9 +255,9 @@ def shell(ctx: Ctx, active: str, title: str, subtitle: str, body: str, *, ranges
 <meta name="viewport" content="width=device-width,initial-scale=1">{meta}
 <title>{_e(title)} · AgentMirage</title><style>{CSS}{SHELL_CSS}</style></head><body><div class="app">
 <aside class="side">
-  <div class="brand">{LOGO}<div><b>AGENT<span class="m">MIRAGE</span></b><span>{t("Web application shield", "Web uygulama kalkanı")}</span></div></div>
-  <nav aria-label="{t("Console", "Konsol")}">{links}</nav>
-  <div class="foot">{sensor}<br>{t("Time (UTC+3)", "Saat (TRT)")}: <span class="num">{_t(ctx.now, '%d.%m %H:%M')}</span></div>
+  <div class="brand">{LOGO}<div><b>AGENT<span class="m">MIRAGE</span></b><span>{t("AI Web Application Firewall", "YZ Web Uygulama Güvenlik Duvarı")}</span></div></div>
+  <nav aria-label="{t("Console", "Konsol")}">{nav_html}</nav>
+  <div class="foot">{sensor}<br>{t(f"Time ({tz_label()})", f"Saat ({tz_label() if tz_label() != 'UTC+3' else 'TRT'})")}: <span class="num">{_t(ctx.now, '%d.%m %H:%M')}</span></div>
 </aside>
 <main class="main">
 <header class="head"><h1>{_e(title)}<small>{_e(subtitle)}</small></h1>{mode_box(ctx)}{tabs}</header>
@@ -427,29 +471,59 @@ def events_page(ctx: Ctx, rows: list[dict[str, Any]], total: int, filters: dict[
                        for v, lab in [("", label), *options])
         return f'<select name="{name}" aria-label="{_e(label)}">{opts}</select>'
     keep = f'<input type="hidden" name="hours" value="{ctx.hours}">'
+    export_q = urlencode({k: v for k, v in {**filters, "hours": str(ctx.hours)}.items() if v})
+
+    # Quick-filter presets for 1-click WAF triage
+    presets = [
+        (t("Blocked (403)", "Engellendi (403)"), {"result": "refused"}, filters.get("result") == "refused"),
+        (t("Trapped", "Tuzağa düşen"), {"result": "trap"}, filters.get("result") == "trap"),
+        (t("Critical", "Kritik"), {"level": "block"}, filters.get("level") == "block"),
+        ("POST", {"method": "POST"}, filters.get("method", "").upper() == "POST"),
+        (t("4xx errors", "4xx hataları"), {"status": "4xx"}, filters.get("status", "").lower() == "4xx"),
+        (t("Feed markers", "Kaynak işaretleri"), {"rule": "feed.*"}, filters.get("rule") == "feed.*"),
+    ]
+    qchips = (
+        '<div class="qchips"><span class="muted" style="font-weight:600">' + t("Quick filters:", "Hızlı süzgeç:") + '</span>'
+        + "".join(
+            f'<a class="qchip{" on" if active else ""}" href="/events?{urlencode({"hours": ctx.hours, **({} if active else params)})}">{_e(lbl)}</a>'
+            for lbl, params, active in presets)
+        + f'<span class="spacer">'
+        + f'<a class="btn small" href="/events/export.csv?{export_q}">↓ CSV</a>'
+        + f'<a class="btn small" href="/events/export.jsonl?{export_q}">↓ JSONL</a>'
+        + '</span></div>'
+    )
+
+    search_form = (
+        f'<form method="get" action="/events">{keep}'
+        + '<div class="searchbar">'
+        + f'<input class="q" type="search" name="q" value="{_e(filters.get("q", ""))}" '
+        + f'placeholder="{_e(t("Search path, User-Agent, IP, rule, or site…", "Yol, User-Agent, IP, kural veya site ara…"))}">'
+        + f'<button class="btn primary" type="submit">{t("Search", "Ara")}</button>'
+        + f'<a class="btn" href="/events?hours={ctx.hours}">{t("Reset", "Sıfırla")}</a>'
+        + '</div>'
+        + '<div class="filters">'
+        + sel("result", [(x, result_name(x)) for x in store.OUTCOMES], t("All results", "Tüm sonuçlar"))
+        + sel("site", [(x, x) for x in sites], t("All sites", "Tüm siteler"))
+        + sel("level", [(lv, SEVERITY[lv]["label"]) for lv in LEVELS], t("All severities", "Tüm önem düzeyleri"))
+        + sel("method", [(m, m) for m in ("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD")], t("Method", "Metot"))
+        + sel("status", [("403", "403"), ("404", "404"), ("429", "429"), ("2xx", "2xx"), ("4xx", "4xx"), ("5xx", "5xx")], t("Status", "Durum"))
+        + f'<input type="text" name="ip" value="{_e(filters.get("ip", ""))}" placeholder="IP" size="15">'
+        + f'<input type="text" name="rule" value="{_e(filters.get("rule", ""))}" placeholder="{_e(t("rule id", "kural kimliği"))}" size="18">'
+        + f'<input type="text" name="country" value="{_e(filters.get("country", ""))}" placeholder="{_e(t("country", "ülke"))}" size="8">'
+        + '</div></form>'
+    )
     note = ('<p class="note">' + t(
-        "Blocked: AgentMirage refused the request (403). Passed: the site answered it, often with “no such page”. Trapped: "
-        "a trap answered, the site was not reached. Severity is how suspicious the address is, not whether it was blocked. "
-        "The same rule is logged once per address in 10 minutes; repeats are counted in the daily summary.",
-        "Engellendi: AgentMirage isteği reddetti (403). Geçti: isteği site yanıtladı, çoğu zaman “sayfa yok” diye. Tuzağa "
-        "düştü: yanıtı tuzak verdi, istek siteye ulaşmadı. Önem, adresin ne kadar şüpheli olduğudur; engellendiği anlamına "
-        "gelmez. Aynı kural, adres başına 10 dakikada bir yazılır; tekrarlar günlük özette sayılır.") + "</p>")
-    fbox = (note + f'<form class="filters" method="get" action="/events">{keep}'
-            + sel("result", [(x, result_name(x)) for x in store.OUTCOMES], t("All results", "Tüm sonuçlar"))
-            + sel("site", [(x, x) for x in sites], t("All sites", "Tüm siteler"))
-            + sel("level", [(lv, SEVERITY[lv]["label"]) for lv in LEVELS], t("All severities", "Tüm önem düzeyleri"))
-            + f'<input type="text" name="ip" value="{_e(filters.get("ip", ""))}" placeholder="IP" size="18">'
-            + f'<input type="text" name="rule" value="{_e(filters.get("rule", ""))}" placeholder="{_e(t("rule id", "kural kimliği"))}" size="22">'
-            + f'<input type="text" name="country" value="{_e(filters.get("country", ""))}" placeholder="{_e(t("country (TR)", "ülke (TR)"))}" size="10">'
-            + f'<button class="btn" type="submit">{t("Filter", "Süz")}</button>'
-            + f'<a class="btn" style="text-decoration:none" href="/events?hours={ctx.hours}">{t("Clear", "Temizle")}</a></form>')
+        "Blocked: AgentMirage refused the request (403). Passed: the site answered it. Trapped: a deception trap answered. "
+        "Same rule is logged once per IP every 10 min; repeats are counted in daily summaries.",
+        "Engellendi: AgentMirage isteği reddetti (403). Geçti: isteği site yanıtladı. Tuzağa düştü: yanıtı tuzak verdi. "
+        "Aynı kural IP başına 10 dakikada bir yazılır; tekrarlar günlük özette sayılır.") + "</p>")
     pages = max(1, math.ceil(total / per_page))
     prev = f'<a href="{_e(ctx.here(page=page - 1))}">← {t("newer", "daha yeni")}</a>' if page > 1 else ""
     nxt = f'<a href="{_e(ctx.here(page=page + 1))}">{t("older", "daha eski")} →</a>' if page < pages else ""
     pager = f'<div class="pager">{prev}<span>{t(f"page {page} of {pages} · {total} events", f"sayfa {page}/{pages} · {total} olay")}</span>{nxt}</div>'
-    body = f'<div class="grid">{_panel(t("Scored requests", "Puanlanan istekler"), fbox + feed(ctx, rows, per_page) + pager, "c12", "")}</div>'
-    return shell(ctx, "events", t("Events", "Olaylar"),
-                 t("Every request that scored, newest first", "Puan alan her istek, en yenisi üstte"), body)
+    body = f'<div class="grid">{_panel(t("WAF event log", "WAF olay günlüğü"), search_form + qchips + note + feed(ctx, rows, per_page) + pager, "c12", t(f"{total} matching", f"{total} eşleşme"))}</div>'
+    return shell(ctx, "events", t("Events & logs", "Olaylar ve loglar"),
+                 t("Search, filter, and export scored WAF requests", "Puanlanan WAF isteklerini arayın, süzün ve dışa aktarın"), body)
 
 
 def clients_page(ctx: Ctx, s: dict[str, Any]) -> str:
@@ -677,10 +751,47 @@ def settings_page(ctx: Ctx, eff: dict[str, Any], blocks: dict[str, float], histo
                                  "playing the game trap, at most one per IP and five in 24 h.",
                                  "Her gün 09:00'da bir önceki günün engellenenleri. Ayrıca bir ajan oyun tuzağında oynamaya "
                                  "başlayınca bir mesaj; 24 saatte IP başına en fazla bir, toplam en fazla beş.") + "</p>"
+
+    # -- Syslog / SIEM export panel
+    sl = eff.get("syslog") or {"host": "", "port": 514, "proto": "udp", "fmt": "cef", "min_level": "none"}
+    sl_on = bool(eff.get("syslog_enabled"))
+    sl_chip = (f"<span class='chip on'>{t('active', 'etkin')} · {_e(sl['fmt'].upper())} · {_e(sl['proto'].upper())}</span>"
+               if sl_on else f"<span class='chip off'>{t('disabled', 'kapalı')}</span>")
+    proto_opts = "".join(f"<option value='{p}'{' selected' if sl['proto'] == p else ''}>{p.upper()}</option>"
+                         for p in ("udp", "tcp"))
+    fmt_opts = "".join(f"<option value='{f}'{' selected' if sl['fmt'] == f else ''}>{_e(lab)}</option>"
+                       for f, lab in (("cef", "CEF (SIEM)"), ("rfc5424", "RFC 5424"), ("json", "JSON")))
+    lv_opts = "".join(f"<option value='{lv}'{' selected' if sl['min_level'] == lv else ''}>{_e(lab)}</option>"
+                      for lv, lab in (("none", t("All scored", "Tüm puanlananlar")), ("watch", t("Watch+", "İzleme+")),
+                                      ("suspect", t("Suspect+", "Şüpheli+")), ("block", t("Block only", "Yalnız Engel"))))
+    sl_hidden = "".join(f'<input type="hidden" name="{k}" value="{_e(v)}">'
+                        for k, v in (("do", "syslog"), ("token", ctx.token), ("back", ctx.here())))
+    sl_form = (
+        f"<div class='body rowact' style='justify-content:space-between'>{sl_chip}"
+        + (f"<div class='rowact'>{form(ctx, 'syslog_test', t('Send test event', 'Test olayı gönder'), cls='btn small')}"
+           f"{form(ctx, 'syslog', t('Disable', 'Kapat'), fields={'value': 'off'}, cls='btn small danger')}</div>" if sl_on else "")
+        + "</div>"
+        + f"<form method='post' action='/action' class='body'>{sl_hidden}<div class='form-grid'>"
+        + f"<div class='field'><label>{t('Syslog host / IP', 'Syslog sunucusu / IP')}</label>"
+        + f"<input type='text' name='host' value='{_e(sl['host'])}' placeholder='10.0.0.50 or siem.local'></div>"
+        + f"<div class='field'><label>Port</label><input type='number' name='port' min='1' max='65535' value='{_e(sl['port'])}'></div>"
+        + f"<div class='field'><label>{t('Protocol', 'Protokol')}</label><select name='proto'>{proto_opts}</select></div>"
+        + f"<div class='field'><label>{t('Format', 'Biçim')}</label><select name='fmt'>{fmt_opts}</select></div>"
+        + f"<div class='field'><label>{t('Min severity', 'En düşük önem')}</label><select name='min_level'>{lv_opts}</select></div>"
+        + f"<div class='field'><button class='btn primary' type='submit'>{t('Save Syslog', 'Syslog Kaydet')}</button></div>"
+        + "</div></form>"
+        + "<p class='note'>" + t(
+            "Streams every scored WAF event in real time to Splunk, Wazuh, Graylog, QRadar, ELK, or rsyslog. "
+            "CEF is recommended for SIEM parsers; JSON works best for Logstash/Vector/Fluent Bit.",
+            "Puanlanan her WAF olayını gerçek zamanlı olarak Splunk, Wazuh, Graylog, QRadar, ELK veya rsyslog'a aktarır. "
+            "SIEM ayrıştırıcıları için CEF; Logstash/Vector/Fluent Bit için JSON önerilir.") + "</p>"
+    )
+
     body = f"""<div class="grid">{_panel(t("Mode", "Mod"), mode, "c6", "")}{_panel("Telegram", tg, "c6", "")}</div>
+<div class="grid">{_panel(t("Syslog / SIEM export", "Syslog / SIEM dışa aktarımı"), sl_form, "c12", t("UDP/TCP · CEF / RFC 5424 / JSON", "UDP/TCP · CEF / RFC 5424 / JSON"))}</div>
 <div class="grid">{_panel(t("Allow list", "İzin listesi"), allow, "c6", "")}{_panel(t("Blocked by hand", "Elle engellenenler"), blocked, "c6", "")}</div>
 <div class="grid">{_panel(t("Change history", "Değişiklik geçmişi"), hist, "c12", t("last 50", "son 50"))}</div>"""
-    return shell(ctx, "settings", t("Settings", "Ayarlar"),
+    return shell(ctx, "settings", t("Settings & SIEM", "Ayarlar ve SIEM"),
                  t("Applied by the proxy within 15 s; the config file stays the starting point",
                    "Proxy 15 sn içinde uygular; yapılandırma dosyası başlangıç noktası olarak kalır"), body, ranges_on=False)
 

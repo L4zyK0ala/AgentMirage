@@ -12,7 +12,7 @@ import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
 
 import { digestText } from "./core-digest.js";
 import { IpState, Rules, levelFor } from "./engine.js";
-import RULES from "./generated/rules.json";
+import RULES from "./generated/rules.json" with { type: "json" };
 
 const SAVE_EVERY_SECONDS = 30;
 const FORGET_AFTER_SECONDS = 2 * 86400;

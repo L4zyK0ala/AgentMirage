@@ -192,6 +192,7 @@ def replay(paths: list[Path], *, fmt: str = "auto", ip_from: str = "remote_addr"
     store = Store(db) if db else None
     report = Report()
     states: OrderedDict[str, IpState] = OrderedDict()
+    pending_commits = 0
     for ln in read_lines(paths, fmt, ip_from, trusted or [], report):
         report.first_t = ln.t if report.first_t is None else min(report.first_t, ln.t)
         report.last_t = ln.t if report.last_t is None else max(report.last_t, ln.t)
@@ -228,8 +229,14 @@ def replay(paths: list[Path], *, fmt: str = "auto", ip_from: str = "remote_addr"
             c["max_level"] = res["level"]
         if store:
             store.record({"site": ln.host or site, "ip": ln.ip, "t": ln.t, "method": ln.method, "path": ln.path,
-                          "status": ln.status, "ua": ln.ua, "family": fam}, res)
+                          "status": ln.status, "ua": ln.ua, "family": fam}, res, commit=False)
+            pending_commits += 1
+            if pending_commits >= 500:
+                store.db.commit()
+                pending_commits = 0
     if store:
+        if pending_commits:
+            store.db.commit()
         store.close()
     return report
 
