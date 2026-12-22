@@ -13,16 +13,16 @@ from agentmirage import admin, campaigns, community, feeds, fingerprint, llm_gua
 from agentmirage.engine import IpState
 
 
-class Ja4hAndCampaignsTests(unittest.TestCase):
-    def test_ja4h_ignores_proxy_headers_and_detects_rotating_botnet(self):
-        fp1 = fingerprint.ja4h("GET", [
+class FingerprintAndCampaignsTests(unittest.TestCase):
+    def test_fingerprint_ignores_proxy_headers_and_detects_rotating_botnet(self):
+        fp1 = fingerprint.header_fingerprint("GET", [
             ("Host", "cat-egory.org"),
             ("User-Agent", "Chrome/131"),
             ("Accept", "*/*"),
             ("CF-Connecting-IP", "152.39.250.92"),
             ("X-Forwarded-For", "152.39.250.92"),
         ])
-        fp2 = fingerprint.ja4h("GET", [
+        fp2 = fingerprint.header_fingerprint("GET", [
             ("Host", "cat-egory.org"),
             ("User-Agent", "Chrome/131"),
             ("Accept", "*/*"),
@@ -32,7 +32,7 @@ class Ja4hAndCampaignsTests(unittest.TestCase):
         self.assertEqual(fp1, fp2)
         self.assertTrue(fp1.startswith("ge11nn030000_"))
 
-        tracker = fingerprint.Ja4hTracker(window_seconds=300, min_ips=4)
+        tracker = fingerprint.FingerprintTracker(window_seconds=300, min_ips=4)
         now = time.time()
         self.assertFalse(tracker.record(fp1, "198.51.100.1", now))
         self.assertFalse(tracker.record(fp1, "198.51.100.2", now + 1))
@@ -73,7 +73,7 @@ class Ja4hAndCampaignsTests(unittest.TestCase):
                 for i in (10, 11, 12):
                     st.record(
                         {"site": "cat", "ip": f"152.39.250.{i}", "t": now, "method": "GET", "path": "/x",
-                         "status": 403, "ua": "Chrome/131", "family": "browser", "country": "US", "ja4h": "ge11nn030000_aaa_000"},
+                         "status": 403, "ua": "Chrome/131", "family": "browser", "country": "US", "hfp": "ge11nn030000_aaa_000"},
                         {"points": 100.0, "level": "block", "category": "scanner", "frameworks": [],
                          "hits": ["client.spoofed_browser"], "scored": ["client.spoofed_browser"]},
                     )
@@ -84,7 +84,7 @@ class Ja4hAndCampaignsTests(unittest.TestCase):
 
                 fps = campaigns.fingerprint_clusters(st.db, hours=24, min_ips=3, now=now)
                 self.assertEqual(len(fps), 1)
-                self.assertEqual(fps[0]["ja4h"], "ge11nn030000_aaa_000")
+                self.assertEqual(fps[0]["hfp"], "ge11nn030000_aaa_000")
             finally:
                 st.close()
 
@@ -119,6 +119,9 @@ class TarpitAndLlmGuardTests(unittest.TestCase):
         self.assertFalse(rate.check("198.51.100.5", now))
         self.assertFalse(rate.check("198.51.100.5", now + 1))
         self.assertTrue(rate.check("198.51.100.5", now + 2))
+        # counted per site: the same address is not throttled on another site's endpoint
+        self.assertFalse(rate.check("198.51.100.5", now + 3, site="docs"))
+        self.assertTrue(rate.check("198.51.100.5", now + 4))
 
 
 class CommunityAndRedisTests(unittest.TestCase):
@@ -131,7 +134,7 @@ class CommunityAndRedisTests(unittest.TestCase):
                     st.record(
                         {"site": "secret-site.internal", "ip": f"198.51.100.{i + 1}", "t": now, "method": "GET",
                          "path": "/private/secret", "status": 403, "ua": "ZorbAI/1.0", "family": "other",
-                         "ja4h": "ge11nn030000_0123456789ab_000000000000"},
+                         "hfp": "ge11nn030000_0123456789ab_000000000000"},
                         {"points": 100.0, "level": "block", "category": "ai_framework", "frameworks": ["zorb"],
                          "hits": ["feed.zorb.0123abcd"], "scored": ["feed.zorb.0123abcd"]},
                     )
@@ -144,7 +147,7 @@ class CommunityAndRedisTests(unittest.TestCase):
                 self.assertNotIn("198.51.100.", raw)
                 self.assertNotIn("secret-site.internal", raw)
                 self.assertNotIn("/private/secret", raw)
-                self.assertEqual(len(bundle["ja4h_botnets"]), 1)
+                self.assertEqual(len(bundle["fingerprint_clusters"]), 1)
 
                 rows = feeds.parse_list(raw.encode("utf-8"), "community")
                 self.assertEqual(len(rows), 1)
@@ -168,7 +171,7 @@ class CommunityAndRedisTests(unittest.TestCase):
                 parsed_big = community.extract_from_markdown(body_param)
                 self.assertEqual(parsed_big["schema"], "agentmirage.community/v1")
                 self.assertGreater(len(parsed_big["markers"]), 0)
-                self.assertEqual(len(parsed_big["ja4h_botnets"]), 1)
+                self.assertEqual(len(parsed_big["fingerprint_clusters"]), 1)
 
                 md = f"Hello\n```json\n{raw}\n```\n"
                 extracted = community.extract_from_markdown(md)
@@ -179,7 +182,7 @@ class CommunityAndRedisTests(unittest.TestCase):
                 m2 = community.merge_bundles(m1, extracted)
                 self.assertEqual(m2["contributors"], 2)
                 self.assertEqual(m2["markers"][0]["reports"], 2)
-                self.assertEqual(m2["ja4h_botnets"][0]["reporters"], 2)
+                self.assertEqual(m2["fingerprint_clusters"][0]["reporters"], 2)
             finally:
                 st.close()
 
@@ -253,6 +256,37 @@ class CommunityAndRedisTests(unittest.TestCase):
             stop.set()
             srv.close()
 
+
+    def test_merge_accepts_the_020_key_names(self):
+        legacy = {"schema": "agentmirage.community/v1", "markers": [],
+                  "ja4h_botnets": [{"ja4h": "ge11nr080000_1b6b466e221b_000000000000", "distinct_ips": 49,
+                                    "events": 51, "reporters": 1}]}
+        merged = community.merge_bundles(legacy, legacy)
+        self.assertNotIn("ja4h_botnets", merged)
+        self.assertEqual(merged["fingerprint_clusters"], [{"fingerprint": "ge11nr080000_1b6b466e221b_000000000000",
+                                                           "distinct_ips": 98, "events": 102, "reporters": 2}])
+
+    def test_old_database_column_is_renamed(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "old.sqlite3"
+            st = store.Store(path)
+            st.record({"site": "s", "ip": "198.51.100.1", "t": 1.0, "method": "GET", "path": "/", "status": 403,
+                       "ua": "x", "family": "other", "country": None, "hfp": "ge11nn030000_aaa_000"},
+                      {"points": 30.0, "level": "watch", "category": "scanner", "frameworks": [],
+                       "hits": ["client.spoofed_browser"], "scored": ["client.spoofed_browser"]})
+            st.db.execute("DROP INDEX events_hfp")
+            st.db.execute("ALTER TABLE events RENAME COLUMN hfp TO ja4h")     # what 0.2.0 left behind
+            st.db.execute("CREATE INDEX events_ja4h ON events (ja4h)")
+            st.db.commit()
+            st.close()
+            st = store.Store(path)
+            try:
+                cols = {r[1] for r in st.db.execute("PRAGMA table_info(events)")}
+                self.assertIn("hfp", cols)
+                self.assertNotIn("ja4h", cols)
+                self.assertEqual(st.db.execute("SELECT hfp FROM events").fetchone()[0], "ge11nn030000_aaa_000")
+            finally:
+                st.close()
 
     def test_redis_outage_backs_off_instead_of_waiting_per_request(self):
         with socket.socket() as probe:          # a port nobody listens on

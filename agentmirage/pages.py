@@ -692,18 +692,18 @@ def clients_page(ctx: Ctx, s: dict[str, Any], subnets: list[dict[str, Any]] | No
             sub_html = (f"<div class='scroll'><table><thead><tr><th>{t('Subnet', 'Alt ağ')}</th>"
                         f"<th>{t('IPs', 'IP')}</th><th>{t('Blocked', 'Engelli')}</th><th>{t('Countries', 'Ülkeler')}</th>"
                         f"<th>{t('Classes', 'Sınıflar')}</th></tr></thead><tbody>{srows}</tbody></table></div>")
-        fp_html = _empty(t("No rotating-IP JA4H fingerprint clusters detected.", "Dönen IP'li JA4H parmak izi kümesi görülmedi."))
+        fp_html = _empty(t("No rotating-IP header fingerprint clusters detected.", "Dönen IP'li başlık parmak izi kümesi görülmedi."))
         if fingerprints:
             frows = "".join(
-                f"<tr><td class='mono' style='font-size:11.5px'><b>{_e(f['ja4h'])}</b>"
+                f"<tr><td class='mono' style='font-size:11.5px'><b>{_e(f['hfp'])}</b>"
                 f"<div class='ua muted' style='max-width:300px;-webkit-line-clamp:1'>{_e(f.get('sample_ua') or '')}</div></td>"
                 f"<td class='num'>{f['ips']}</td><td class='num'>{f['events']}</td><td class='num'>{f['refused'] or 0}</td></tr>"
                 for f in fingerprints[:10])
-            fp_html = (f"<div class='scroll'><table><thead><tr><th>JA4H</th><th>{t('Distinct IPs', 'Farklı IP')}</th>"
+            fp_html = (f"<div class='scroll'><table><thead><tr><th>{t('Fingerprint', 'Parmak izi')}</th><th>{t('Distinct IPs', 'Farklı IP')}</th>"
                        f"<th>{t('Events', 'Olay')}</th><th>{t('Refused', '403')}</th></tr></thead><tbody>{frows}</tbody></table></div>")
         extra = (f'<div class="grid">'
                  f'{_panel(t("Coordinated subnet campaigns", "Koordineli alt ağ kampanyaları"), sub_html, "c6", t("≥3 suspect/blocked IPs", "≥3 şüpheli/engelli IP"))}'
-                 f'{_panel(t("JA4H rotating-IP clusters", "JA4H dönen-IP kümeleri"), fp_html, "c6", t("shared HTTP fingerprint", "ortak HTTP parmak izi"))}'
+                 f'{_panel(t("Header fingerprint clusters", "Başlık parmak izi kümeleri"), fp_html, "c6", t("shared HTTP fingerprint", "ortak HTTP parmak izi"))}'
                  f'</div>')
     body = f'{extra}<div class="grid">{_panel(t("Clients above the watch level", "İzleme düzeyinin üstündeki istemciler"), actors(ctx, s, 50), "c12", t("top 50 by score", "puana göre ilk 50"))}</div>'
     return shell(ctx, "clients", t("Clients", "İstemciler"),
@@ -1001,7 +1001,7 @@ def settings_page(ctx: Ctx, eff: dict[str, Any], blocks: dict[str, float], histo
         f"{toggle(ctx, 'tarpit', bool(eff.get('tarpit')), {}, t('on', 'açık'), t('off', 'kapalı'))}</div>"
         f"<div class='body rowact' style='justify-content:space-between;border-top:1px solid var(--line)'>"
         f"<div><b>{t('MirageNet community feed (opt-in)', 'MirageNet topluluk akışı (isteğe bağlı)')}</b>"
-        f"<div class='muted' style='font-size:12px'>{t('Publish anonymized markers & JA4H botnets at /feed/community.json (never IPs, sites, or paths) or share directly to the central GitHub feed.', '/feed/community.json altında anonim işaretler ve JA4H botnet özetini yayınlar (asla IP, site veya yol içermez) ya da doğrudan merkezi GitHub akışına katkı gönderir.')}</div></div>"
+        f"<div class='muted' style='font-size:12px'>{t('Publish anonymized markers & fingerprint clusters at /feed/community.json (never IPs, sites, or paths) or share directly to the central GitHub feed.', '/feed/community.json altında anonim işaretler ve parmak izi kümelerini yayınlar (asla IP, site veya yol içermez) ya da doğrudan merkezi GitHub akışına katkı gönderir.')}</div></div>"
         f"<div class='rowact'>{toggle(ctx, 'community_share', bool(eff.get('community_share')), {}, t('on', 'açık'), t('off', 'kapalı'))}"
         + (f"<a class='btn small' href='/feed/community.json'>{t('Preview JSON', 'JSON Önizle')}</a>" if eff.get("community_share") else "")
         + (f"<a class='btn small primary' href='{_e(community_submit_url)}' target='_blank' rel='noreferrer noopener'>{t('Share to GitHub ↗', 'GitHub’a Gönder ↗')}</a>" if community_submit_url else "")

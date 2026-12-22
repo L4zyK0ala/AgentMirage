@@ -92,14 +92,14 @@ def subnet_campaigns(db: sqlite3.Connection, hours: int = 24, min_ips: int = 3,
 
 def fingerprint_clusters(db: sqlite3.Connection, hours: int = 24, min_ips: int = 3,
                          now: float | None = None) -> list[dict[str, Any]]:
-    """JA4H fingerprints seen across >= ``min_ips`` distinct scored IPs in the range."""
+    """Header fingerprints seen across >= ``min_ips`` distinct scored IPs in the range."""
     since = int((time.time() if now is None else now) - hours * 3600)
     try:
         rows = db.execute(
-            """SELECT ja4h, COUNT(DISTINCT ip) AS ips, COUNT(*) AS events,
+            """SELECT hfp, COUNT(DISTINCT ip) AS ips, COUNT(*) AS events,
                       SUM(status = 403) AS refused, MAX(ts) AS last_seen, MAX(ua) AS sample_ua
-                 FROM events WHERE ts >= ? AND ja4h IS NOT NULL AND ja4h != ''
-                GROUP BY ja4h HAVING COUNT(DISTINCT ip) >= ? ORDER BY ips DESC, events DESC LIMIT 20""",
+                 FROM events WHERE ts >= ? AND hfp IS NOT NULL AND hfp != ''
+                GROUP BY hfp HAVING COUNT(DISTINCT ip) >= ? ORDER BY ips DESC, events DESC LIMIT 20""",
             (since, min_ips),
         ).fetchall()
     except sqlite3.OperationalError:

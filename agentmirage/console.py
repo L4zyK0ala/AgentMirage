@@ -43,6 +43,7 @@ _CAT = {
     "scanner": ("Scanner / probe", "Tarayıcı / sonda"),
     "recon": ("Reconnaissance", "Keşif"),
     "bot": ("Declared bot", "Kendini bot diye tanıtan"),
+    "uninspected": ("Body not inspected", "Gövde incelenemedi"),
 }
 
 

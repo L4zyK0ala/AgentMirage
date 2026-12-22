@@ -10,7 +10,7 @@ zincirliyor, kendi istismar kodlarını yazıyor ve makine hızında ilerliyorla
 farkındalık projesi hem de pratik bir sensör: bu araçların kapınızı çalıp çalmadığını gösterir
 ve onları durdurmanın bir yolunu verir.
 
-> Durum: 0.2.1, aktif geliştirme. Birkaç küçük sitenin önünde canlıda çalışıyor. Kural kataloğu
+> Durum: 0.2.2, aktif geliştirme. Birkaç küçük sitenin önünde canlıda çalışıyor. Kural kataloğu
 > sık değişecek.
 
 > **Nasıl yapıldı.** Kodun, kuralların ve belgelerin çoğunu, projenin sahibinin yönlendirmesiyle
@@ -23,15 +23,15 @@ ve onları durdurmanın bir yolunu verir.
 ![AgentMirage konsolu: bir haftalık trafik, ülkelere göre engellenen istemciler, olay zaman çizelgesi ve tetiklenen kurallar](docs/img/overview.png)
 
 <details>
-<summary>Diğer ekran görüntüleri: olay arama, istemciler ve JA4H kümeleri, oyun tuzağı, ayarlar ve SIEM, bilgi bankası, tek istemci</summary>
+<summary>Diğer ekran görüntüleri: olay arama, istemciler ve parmak izi kümeleri, oyun tuzağı, ayarlar ve SIEM, bilgi bankası, tek istemci</summary>
 
 **Olaylar ve log arama.** Yol, User-Agent, IP, kural ve site üzerinde tam metin arama, hızlı süzgeçler, metot/durum filtreleri ve tek tıkla CSV/JSONL dışa aktarımı.
 
 ![Arama çubuğu, hızlı süzgeçler, CSV/JSONL dışa aktarımı ve engellenen istekleri gösteren WAF olay kaydı](docs/img/events.png)
 
-**İstemciler, `/24` kampanyaları ve JA4H kümeleri.** Ortak JA4H parmak izini paylaşan dönen-IP botnet'leri ve koordineli alt ağ saldırıları riskli istemcilerin üstünde gruplanır.
+**İstemciler, `/24` kampanyaları ve parmak izi kümeleri.** Ortak HTTP başlık parmak izini paylaşan dönen-IP botnet'leri ve koordineli alt ağ saldırıları riskli istemcilerin üstünde gruplanır.
 
-![Koordineli alt ağ kampanyalarını, JA4H dönen-IP kümelerini ve en riskli istemcileri gösteren İstemciler sayfası](docs/img/clients.png)
+![Koordineli alt ağ kampanyalarını, dönen-IP parmak izi kümelerini ve en riskli istemcileri gösteren İstemciler sayfası](docs/img/clients.png)
 
 **Oyun tuzağı.** Engellenen araçlar, hedefine ulaşılamayan sahte bir operatör girişine yönlendirilir. Konsol
 şu an kimin oynadığını, ne kadar süredir oynadığını ve hamleleri bir betiğin mi yoksa bir modelin mi
@@ -64,7 +64,7 @@ modunda engel 24 saat sürer.
 
 | Katman | Örnekler |
 |---|---|
-| **İmzalar** | çerçevelerin User-Agent'ları ve yük işaretleri (HexStrike, CyberStrikeAI, ARTEX sürümleri), kullandıkları tarayıcılar (sqlmap, nmap NSE, ffuf, nuclei...), SQLi / XSS / SSTI / SSRF / dışarı geri arama yükleri, `.env` ve `.git` denemeleri ve isteğe bağlı **LLM / MCP uç koruması** (`ai_endpoints`: prompt injection, MCP araç istismarı, OWASP LLM10 token DoS) |
+| **İmzalar** | çerçevelerin User-Agent'ları ve yük işaretleri (HexStrike, CyberStrikeAI, ARTEX sürümleri), kullandıkları tarayıcılar (sqlmap, nmap NSE, ffuf, nuclei...), SQLi / XSS / SSTI / SSRF / dışarı geri arama yükleri, `.env` ve `.git` denemeleri ve isteğe bağlı **LLM / MCP uç koruması** (`ai_endpoints`: bilinen İngilizce prompt injection kalıpları, kabuk veya dizin aşma yükü taşıyan MCP araç çağrıları, OWASP LLM10 token DoS; sezgisel bir ilk katman, uygulamadaki araç yetkilendirmesinin yerini tutmaz; okunamayan gövdeler `llm.uninspected_body` ile işaretlenir) |
 | **Davranış** | bir IP'den bir dakikada 3+ istemci türü, "istek patlaması, düşünme molası" ritmi, art arda 404, API tanımını çekip ardından yol taraması, 200 alana kadar yeniden deneme, tek oturumda birden çok saldırı türü, **JA4H HTTP parmak izi** (dönen proxy botnet'leri için) ve **çapraz-IP kampanya korelasyonu** (`/24` alt ağ kümeleri ve honeytoken zincirleri) |
 | **Aldatma** | yalnızca HTML yorumuna gizlenmiş bir yol, yalnızca `robots.txt`'te geçen bir yol, tüm sitelerde tanınan sahte anahtarlı `/.env`, isteğe bağlı **sonsuz sahte OpenAPI / API tuzağı** (`/api-docs/<hmac>/`) ve isteğe bağlı **oyun tuzağı**: kimsenin ulaşamayacağı bir skor isteyen sahte operatör girişi |
 

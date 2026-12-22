@@ -237,9 +237,9 @@
       "reports": 1
     }
   ],
-  "ja4h_botnets": [
+  "fingerprint_clusters": [
     {
-      "ja4h": "ge11nr080000_1b6b466e221b_000000000000",
+      "fingerprint": "ge11nr080000_1b6b466e221b_000000000000",
       "distinct_ips": 49,
       "events": 51,
       "reporters": 1

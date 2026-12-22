@@ -125,11 +125,21 @@ Refusals come from `refused_daily`, which counts every 403 per day, site and add
   node answers from local memory for 30 s, so an outage never costs a timeout per request. Syslog is
   sent from a background thread with the same back-off. An OpenResty/Lua sensor reading the same
   `rules.json` is next.
-* Cross-IP correlation covers JA4H clusters (one HTTP fingerprint, 5+ addresses in 5 minutes), `/24`
-  campaigns and honeytoken reuse. A JA4H cluster only forms from strong hits (20+ points, not low
-  confidence; payload rules only at high confidence and never on `payload_exempt` paths), because
-  every python-requests, curl or Go client shares one fingerprint. ASN-wide spray is not done yet;
-  CyberStrikeAI is documented to rotate proxies and fall back to Tor after a block.
+* Cross-IP correlation covers header fingerprint clusters (one HTTP header fingerprint, 5+ addresses
+  in 5 minutes), `/24` campaigns and honeytoken reuse. The fingerprint is AgentMirage's own, inspired
+  by but not compatible with FoxIO's JA4H (a FoxIO-licensed, patent-pending method whose name we do
+  not use for our output). A fingerprint is a correlation signal, not an identity: a cluster only forms
+  from strong hits (20+ points, not low confidence; payload rules only at high confidence and never on
+  `payload_exempt` paths), because every python-requests, curl or Go client shares one fingerprint.
+  The cluster tracker lives in one process, so several nodes each see only their own share of a
+  campaign. ASN-wide spray is not done yet; CyberStrikeAI is documented to rotate proxies and fall
+  back to Tor after a block.
+* The LLM / MCP guard is HTTP-level heuristics (see `llm_guard.py`): a short list of English injection
+  phrases and dangerous MCP `tools/call` payloads, rate counted per site and address. Paraphrased,
+  multilingual, encoded or indirect (RAG, tool output) injection is out of its reach. On AI endpoints
+  the first `limits.body` bytes of a large body are inspected and the rest streamed on; a body it
+  could not read (an encoding the server does not decode, multipart, cut at the limit) gets the
+  0-point `llm.uninspected_body` notice so the gap shows in the console.
 * `burst_pause` is low confidence; it ignores static assets so normal page loads do not count.
 * Link prefetching (Next.js `RSC` / `?_rsc=` requests, `/_next/`, Speculation Rules) creates many
   distinct paths per human visit. `framework_traffic` in the catalog marks those requests, and the

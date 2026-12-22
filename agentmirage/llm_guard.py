@@ -2,8 +2,15 @@
 
 Sites that expose LLM chat, RAG, or Model Context Protocol (MCP) endpoints can list their path
 prefixes under ``ai_endpoints`` in ``agentmirage.yaml`` (e.g. ``[/api/chat, /mcp, /v1/completions]``).
-Only requests targeting those prefixes are inspected by this module, keeping zero overhead and
-zero false positives on ordinary web pages.
+Only requests targeting those prefixes are inspected by this module, so ordinary pages pay nothing.
+
+Scope, stated plainly: this is HTTP-level heuristic detection. It matches a short list of well-known
+English injection phrases and MCP ``tools/call`` requests that carry shell, traversal or download
+payloads. It does NOT catch paraphrased, multilingual, encoded, split-across-turns or indirect
+(RAG document / tool output) injection, and it does not parse JSON-RPC structurally. Treat a hit as
+a strong signal and a miss as no evidence at all; tool authorisation and output checks belong in the
+application. A body the proxy could not read (compressed, multipart, cut at the inspection limit) is
+marked ``llm.uninspected_body`` so a gap is visible instead of silently looking clean.
 """
 
 from __future__ import annotations
@@ -15,6 +22,9 @@ from typing import Any
 PROMPT_INJECTION_ID = "llm.prompt_injection"
 MCP_ABUSE_ID = "llm.mcp_abuse"
 TOKEN_DOS_ID = "llm.token_dos"
+UNINSPECTED_ID = "llm.uninspected_body"
+UNINSPECTED_CATEGORY = "uninspected"     # a notice, not an attack class: ranked below every catalog category
+BODY_METHODS = ("POST", "PUT", "PATCH")
 
 RULES: tuple[dict[str, Any], ...] = (
     {
@@ -44,7 +54,37 @@ RULES: tuple[dict[str, Any], ...] = (
         "owasp": ["API4:2023", "OAT-015"],
         "note": "High-rate automated burst against an LLM/MCP endpoint (Model DoS / token exhaustion).",
     },
+    {
+        "id": UNINSPECTED_ID,
+        "category": UNINSPECTED_CATEGORY,
+        "score": 0,                       # visibility only: an image upload to a chat endpoint is honest
+        "confidence": "low",
+        "sources": ["AD"],
+        "owasp": ["A09:2025"],
+        "note": "Body sent to an AI endpoint was not fully inspected (compressed, unsupported type, or larger "
+                "than the inspection limit, of which only the first part was read).",
+    },
 )
+
+
+def body_gap(method: str, has_body: bool, still_encoded: bool, inspectable_type: bool,
+             body: bytes | None, complete: bool) -> str | None:
+    """Why an AI-endpoint request body was not fully inspected, or None if it was (or there is none).
+
+    ``encoded``: a Content-Encoding the server does not decode (gzip, deflate, br and zstd are decoded
+    before inspection; anything else, or a stack like ``gzip, br``, would be read as compressed bytes).
+    ``unsupported``: not text, form, JSON or XML (multipart uploads, binary).
+    ``partial``: larger than the inspection limit; only its first part was read.
+    """
+    if method not in BODY_METHODS or not has_body:
+        return None
+    if still_encoded:
+        return "encoded"
+    if not inspectable_type:
+        return "unsupported"
+    if body is None or not complete:
+        return "partial"
+    return None
 
 # High-signal prompt injection & system prompt extraction patterns (ReDoS-safe, no nested quantifiers).
 _INJECTION_RE = re.compile(
@@ -89,13 +129,17 @@ class AiRateTracker:
         self.max_ips = max_ips
         self._hits: dict[str, deque[float]] = {}
 
-    def check(self, ip: str, now: float) -> bool:
-        """Record one AI-endpoint request and return True if ``ip`` exceeds the burst threshold."""
-        dq = self._hits.get(ip)
+    def check(self, ip: str, now: float, site: str = "") -> bool:
+        """Record one AI-endpoint request and return True if ``ip`` exceeds the burst threshold on ``site``.
+
+        Counted per (site, address): a client busy on one site's chat endpoint is not throttled on another's.
+        """
+        key = f"{site}\n{ip}"
+        dq = self._hits.get(key)
         if dq is None:
             if len(self._hits) >= self.max_ips:
                 del self._hits[next(iter(self._hits))]
-            dq = self._hits[ip] = deque()
+            dq = self._hits[key] = deque()
         cutoff = now - self.window
         while dq and dq[0] < cutoff:
             dq.popleft()

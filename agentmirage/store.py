@@ -114,9 +114,12 @@ def connect(path: str | Path, readonly: bool = False) -> sqlite3.Connection:
         db.execute("PRAGMA synchronous=NORMAL")
         db.executescript(_schema_sql() + IPSTATE_SQL + GAMES_SQL + REFUSED_SQL + TRAFFIC_SQL + TARPIT_SQL)
         cols = {r[1] for r in db.execute("PRAGMA table_info(events)").fetchall()}
-        if "ja4h" not in cols:
-            db.execute("ALTER TABLE events ADD COLUMN ja4h TEXT")
-            db.execute("CREATE INDEX IF NOT EXISTS events_ja4h ON events (ja4h)")
+        if "ja4h" in cols and "hfp" not in cols:       # 0.2.0-0.2.1 databases: same values, new name
+            db.execute("DROP INDEX IF EXISTS events_ja4h")
+            db.execute("ALTER TABLE events RENAME COLUMN ja4h TO hfp")
+        elif "hfp" not in cols:
+            db.execute("ALTER TABLE events ADD COLUMN hfp TEXT")
+        db.execute("CREATE INDEX IF NOT EXISTS events_hfp ON events (hfp)")
     db.row_factory = sqlite3.Row
     return db
 
@@ -169,11 +172,11 @@ class Store:
         fw = json.dumps(res["frameworks"])
         self.db.execute(
             """INSERT INTO events (ts, site, ip, method, path, status, ua, family, country, asn, hits, scored,
-                                   points, level, category, frameworks, ray, ja4h)
+                                   points, level, category, frameworks, ray, hfp)
                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (ts, ev["site"], ev["ip"], ev["method"][:10], ev["path"][:512], ev["status"], ev["ua"][:512],
              ev["family"], ev.get("country"), None, json.dumps(res["hits"]), json.dumps(res["scored"]),
-             res["points"], res["level"], res["category"], fw, ev.get("ray"), ev.get("ja4h")),
+             res["points"], res["level"], res["category"], fw, ev.get("ray"), ev.get("hfp")),
         )
         rank_new = LEVEL_RANK_SQL.format(c="excluded.max_level")
         rank_old = LEVEL_RANK_SQL.format(c="clients.max_level")

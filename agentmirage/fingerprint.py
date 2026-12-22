@@ -1,7 +1,10 @@
-"""JA4H HTTP client fingerprinting and distributed botnet correlation.
+"""HTTP header fingerprinting and distributed botnet correlation.
 
-Computes a deterministic JA4H-style fingerprint purely from HTTP request metadata (works even
-behind Cloudflare, nginx, or TLS-terminating load balancers):
+Computes AgentMirage's own HTTP header fingerprint purely from request metadata (works even behind
+Cloudflare, nginx, or TLS-terminating load balancers). The layout was inspired by FoxIO's JA4H but
+it is not JA4H: the fields and hashing are AgentMirage's own and the values are not comparable with
+JA4H tools. JA4H and JA4+ belong to FoxIO (FoxIO License 1.1, patent pending); this module uses
+neither their code nor their name for its output.
 
     <method2><ver2><cookie><referer><hdr_count2><lang4>_<hdr_hash12>_<cookie_hash12>
 
@@ -10,7 +13,7 @@ Example: ``ge11nn040000_9f86d081884c_000000000000``
 Proxy-added forwarding headers (CF-*, X-Forwarded-*, X-Real-IP, etc.) are excluded before hashing
 the ordered header list so the fingerprint reflects the client's HTTP stack rather than the proxy
 chain. When the same fingerprint appears across many distinct IPs while triggering strong rules
-(``correlates``; rotating proxy scraper / botnet), ``Ja4hTracker`` flags ``client.distributed_fingerprint``.
+(``correlates``; rotating proxy scraper / botnet), ``FingerprintTracker`` flags ``client.distributed_fingerprint``.
 """
 
 from __future__ import annotations
@@ -33,7 +36,7 @@ RULE: dict[str, Any] = {
     "score": 70,
     "confidence": "medium",
     "sources": ["AD"],
-    "note": "Same JA4H HTTP fingerprint triggered rules from many rotating IP addresses in a short window.",
+    "note": "Same HTTP header fingerprint triggered rules from many rotating IP addresses in a short window.",
 }
 
 
@@ -51,8 +54,8 @@ def _lang4(accept_lang: str) -> str:
     return (alnum + "0000")[:4]
 
 
-def ja4h(method: str, headers: Iterable[tuple[str, str]], http_version: str = "11") -> str:
-    """Compute a JA4H fingerprint from ``(name, value)`` header pairs."""
+def header_fingerprint(method: str, headers: Iterable[tuple[str, str]], http_version: str = "11") -> str:
+    """Compute the header fingerprint from ``(name, value)`` header pairs."""
     m2 = (method or "GE").lower()[:2].ljust(2, "x")
     v2 = http_version[:2].ljust(2, "1")
     ordered_names: list[str] = []
@@ -111,8 +114,8 @@ def correlates(hits: list[str], index: dict[str, dict[str, Any]], payload_exempt
         return True
     return False
 
-class Ja4hTracker:
-    """Detect rotating-IP botnets/scrapers sharing an identical JA4H fingerprint."""
+class FingerprintTracker:
+    """Detect rotating-IP botnets/scrapers sharing an identical header fingerprint."""
 
     def __init__(self, window_seconds: float = 300.0, min_ips: int = 5, max_fps: int = 10_000):
         self.window = window_seconds

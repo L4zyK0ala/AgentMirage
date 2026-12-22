@@ -10,7 +10,7 @@ their own exploits and keep going at machine speed. AgentMirage is an awareness 
 practical sensor: it shows you whether they are already knocking, and gives you a way to
 stop them.
 
-> Status: 0.2.1, active development. Runs in production in front of a few small sites. Expect the
+> Status: 0.2.2, active development. Runs in production in front of a few small sites. Expect the
 > rule catalog to change often.
 
 > **How this was built.** Most of the code, rules and documentation were written by an AI
@@ -22,15 +22,15 @@ stop them.
 ![The AgentMirage console: a week of traffic, blocked clients by country, the event timeline and the rules that fired](docs/img/overview.png)
 
 <details>
-<summary>More screenshots: events & search, clients & JA4H campaigns, game trap, settings & SIEM, knowledge base, one client</summary>
+<summary>More screenshots: events & search, clients & fingerprint campaigns, game trap, settings & SIEM, knowledge base, one client</summary>
 
 **Events & log search.** Full-text search across path, User-Agent, IP, rule and site, quick-filter presets, method/status filters, and one-click CSV/JSONL export.
 
 ![Event log with search bar, quick filters, CSV/JSONL export and blocked framework, scanner and probe requests](docs/img/events.png)
 
-**Clients, `/24` campaigns & JA4H clusters.** Rotating-IP botnets sharing one JA4H HTTP fingerprint and coordinated subnet bursts grouped above the risk-scored client list.
+**Clients, `/24` campaigns & fingerprint clusters.** Rotating-IP botnets sharing one HTTP header fingerprint and coordinated subnet bursts grouped above the risk-scored client list.
 
-![Clients page showing coordinated subnet campaigns, JA4H rotating-IP clusters, and riskiest clients](docs/img/clients.png)
+![Clients page showing coordinated subnet campaigns, rotating-IP fingerprint clusters, and riskiest clients](docs/img/clients.png)
 
 **Game trap.** Blocked tools are sent to a fake operator sign-in whose target can not be reached. The
 console shows who is playing right now, for how long, and whether a script or a model picks the moves.
@@ -61,7 +61,7 @@ keeps it blocked for 24 h).
 
 | Layer | Examples |
 |---|---|
-| **Signatures** | framework User-Agents and payload markers (HexStrike, CyberStrikeAI, ARTEX forks), the scanners they drive (sqlmap, nmap NSE, ffuf, nuclei...), SQLi / XSS / SSTI / SSRF / out-of-band callback payloads, `.env` and `.git` probes, plus optional **LLM / MCP endpoint guard** (`ai_endpoints`: prompt injection, MCP tool abuse, OWASP LLM10 token DoS) |
+| **Signatures** | framework User-Agents and payload markers (HexStrike, CyberStrikeAI, ARTEX forks), the scanners they drive (sqlmap, nmap NSE, ffuf, nuclei...), SQLi / XSS / SSTI / SSRF / out-of-band callback payloads, `.env` and `.git` probes, plus optional **LLM / MCP endpoint guard** (`ai_endpoints`: well-known English prompt-injection phrases, MCP tool calls carrying shell or traversal payloads, OWASP LLM10 token DoS; a heuristic first line, not a substitute for tool authorisation in the app — bodies it could not read are marked `llm.uninspected_body`) |
 | **Behaviour** | 3+ client types from one IP within a minute, burst-then-pause rhythm (the model thinking), 404 sprays, API spec fetch followed by a path spray, retry-until-200, several attack classes in one session, **JA4H HTTP fingerprinting** (catches rotating-IP botnets sharing one HTTP stack) and **cross-IP campaign correlation** (`/24` subnet bursts & honeytoken chains) |
 | **Deception** | a path planted only in an HTML comment, a path listed only in `robots.txt`, a decoy `/.env` with a honeytoken recognised across all sites, an optional **infinite fake OpenAPI / API tarpit** (`/api-docs/<hmac>/`) with endless pagination, and an optional **game trap**: a fake operator sign-in that asks for a score nobody can reach |
 

@@ -50,6 +50,14 @@ HOP_BY_HOP = {
 }
 BODY_TYPES = re.compile(r"^(application/x-www-form-urlencoded|text/|application/(json|xml))", re.I)
 HTML_INJECT_LIMIT = 3 * 1024 * 1024
+# aiohttp's server decodes request bodies in these encodings before the handler reads them: what AgentMirage
+# inspects and forwards is the plain body, so the header must not reach the upstream (it would decode twice).
+DECODED_ENCODINGS = frozenset({"gzip", "deflate", "br", "zstd"})
+
+
+def body_still_encoded(headers: Any) -> bool:
+    enc = (headers.get("content-encoding") or "").strip().lower()
+    return bool(enc) and enc != "identity" and enc not in DECODED_ENCODINGS
 MANUAL_RULE: dict[str, Any] = {"id": "manual.block", "category": "manual", "score": 0, "confidence": "high",
                                "sources": ["AD"], "note": "Blocked by hand from the console."}
 DECOY_HIT = "deception.decoy_env"     # recorded, never scored: the answer was the decoy, not a real file
@@ -216,7 +224,7 @@ class Sensor:
         self.syslog = syslog_out.SyslogSender(cfg.syslog)
         self.webhook = webhook.WebhookSender(cfg.webhook)
         self.redis = redis_state.RedisState(cfg.redis_url) if cfg.redis_url else None
-        self.ja4h_tracker = fingerprint.Ja4hTracker()
+        self.fp_tracker = fingerprint.FingerprintTracker()
         self.ht_tracker = campaigns.HoneytokenTracker()
         self.ai_rate = llm_guard.AiRateTracker()
         self.mode = cfg.mode
@@ -237,14 +245,14 @@ class Sensor:
 
     @staticmethod
     def _extend(rules: Rules | None) -> None:
-        """Rules the catalog does not hold: bot policy, manual block, game trap, JA4H, API tarpit, LLM/MCP guard."""
+        """Rules the catalog does not hold: bot policy, manual block, game trap, header fingerprint, API tarpit, LLM/MCP guard."""
         assert rules is not None
         rules.index[bots.RULE_ID] = bots.RULE
         rules.index[MANUAL_RULE["id"]] = MANUAL_RULE
         rules.index[fingerprint.RULE_ID] = fingerprint.RULE
         rules.index[tarpit.RULE_ID] = tarpit.RULE
         rules.index.update({r["id"]: r for r in (*game.RULES, *llm_guard.RULES)})
-        for cat in (bots.CATEGORY, MANUAL_RULE["category"]):
+        for cat in (bots.CATEGORY, MANUAL_RULE["category"], llm_guard.UNINSPECTED_CATEGORY):
             if cat not in rules.categories:   # appended: stored ranks of the other categories stay valid
                 rules.categories.append(cat)
 
@@ -395,21 +403,23 @@ class Sensor:
             text += f"\nOperators and their automated clients sign in at {traps.game_path}\n"
         return web.Response(status=403, text=text, headers={"Cache-Control": "no-store"})
 
-    async def read_small_body(self, request: Any, limit: int) -> tuple[bytes | None, bool]:
+    async def read_small_body(self, request: Any, limit: int, prefix: bool = False) -> tuple[bytes | None, bool]:
         """Read up to ``limit`` bytes of a text/form/JSON/XML body, including chunked requests.
 
         Returns ``(data, complete)``. When ``complete`` is False and ``data`` is not None, the body was
-        chunked and exceeded ``limit``: ``data[:limit]`` is still inspected, and ``data`` must be replayed
-        ahead of ``request.content`` when forwarding upstream.
+        chunked (or, with ``prefix``, declared larger than ``limit``) and exceeded ``limit``: ``data[:limit]``
+        is still inspected, and ``data`` must be replayed ahead of ``request.content`` when forwarding upstream.
+        ``prefix`` is used on AI endpoints only: other sites keep forwarding large uploads untouched.
         """
         if request.method not in ("POST", "PUT", "PATCH"):
             return None, False
         if not BODY_TYPES.match(request.headers.get("content-type", "")):
             return None, False
         if request.content_length is not None:
-            if request.content_length > limit:
+            if request.content_length <= limit:
+                return await request.read(), True
+            if not prefix:
                 return None, False
-            return await request.read(), True
         buf = bytearray()
         while len(buf) <= limit:
             chunk = await request.content.read(min(16 * 1024, limit + 1 - len(buf)))
@@ -491,26 +501,34 @@ class Sensor:
         if kind == "crawler":   # from its operator's own addresses: never scored, never trapped
             return passed() if verdict else await self.serve(request, site, None, ip)
 
-        body, body_complete = await self.read_small_body(request, rules.limits["body"])
+        ai = bool(site.ai_endpoints) and request.path.startswith(tuple(site.ai_endpoints))
+        body, body_complete = await self.read_small_body(request, rules.limits["body"], prefix=ai)
         body_text = body[:rules.limits["body"]].decode("utf-8", "replace") if body else ""
         raw_path, _, raw_query = request.raw_path.partition("?")
-        fp = fingerprint.ja4h(request.method, request.headers.items())
+        fp = fingerprint.header_fingerprint(request.method, request.headers.items())
         ereq = EngineRequest(
             method=request.method, path=raw_path, query=raw_query,
             user_agent=ua, header_names=list(request.headers.keys()), body=body_text,
         )
         hits, marks = rules.match(ereq)
-        if site.ai_endpoints and request.path.startswith(tuple(site.ai_endpoints)):
+        if ai:
             for lid in llm_guard.inspect_ai_request(raw_query + "\n" + body_text):
                 if lid not in hits:
                     hits.append(lid)
-            if self.ai_rate.check(ip, now) and llm_guard.TOKEN_DOS_ID not in hits:
+            if self.ai_rate.check(ip, now, site.name) and llm_guard.TOKEN_DOS_ID not in hits:
                 hits.append(llm_guard.TOKEN_DOS_ID)
+            has_body = bool(request.content_length) or "chunked" in request.headers.get("transfer-encoding", "").lower()
+            gap = llm_guard.body_gap(request.method, has_body, body_still_encoded(request.headers),
+                                     bool(BODY_TYPES.match(request.headers.get("content-type", ""))), body, body_complete)
+            if gap is not None:
+                hits.append(llm_guard.UNINSPECTED_ID)
+                log.info("%s %s %s %s: body not fully inspected (%s)", site.name, ip, request.method,
+                         request.path[:200], gap)
         refused_bot = kind == "bot" and (site.bots == "block" or (site.bots == "hostile" and claimed is not None))
         if refused_bot:
             hits.append(bots.RULE_ID)
         exempt = bool(site.payload_exempt) and request.path.startswith(tuple(site.payload_exempt))
-        if (fingerprint.correlates(hits, rules.index, exempt) and self.ja4h_tracker.record(fp, ip, now)
+        if (fingerprint.correlates(hits, rules.index, exempt) and self.fp_tracker.record(fp, ip, now)
                 and fingerprint.RULE_ID not in hits):
             hits.append(fingerprint.RULE_ID)
         nav = rules.is_framework(ereq)
@@ -522,7 +540,7 @@ class Sensor:
             cursor = request.query.get("cursor", "") if hasattr(request, "query") else ""
             payload, ctype = tarpit.page_response(self.cfg.trap_seed, site.name, request.path[len(tp_prefix):], cursor, self.notice)
             st = self.state(ip)
-            self.observe(site, request, ip, ua, hits, marks, 200, st, now, plain=True, ja4h=fp)
+            self.observe(site, request, ip, ua, hits, marks, 200, st, now, plain=True, hfp=fp)
             try:
                 self.store.add_tarpit(day_of(now), site.name, len(payload))
             except Exception:
@@ -572,7 +590,7 @@ class Sensor:
                     and not request.path.startswith(tuple(site.payload_exempt))):
                 refuse = True
             if refuse:
-                self.observe(site, request, ip, ua, hits, marks, 403, st, now, nav, refused_bot, ja4h=fp)
+                self.observe(site, request, ip, ua, hits, marks, 403, st, now, nav, refused_bot, hfp=fp)
                 self.count_refused(site, request, ip, st, now)
                 resp403 = self.refusal(traps, rules, ua, hits)
                 if verdict:
@@ -595,11 +613,11 @@ class Sensor:
         else:
             resp = await self.serve(request, site, traps, ip, body, body_complete)
 
-        self.observe(site, request, ip, ua, hits, marks, resp.status, st, now, nav, refused_bot, ja4h=fp)
+        self.observe(site, request, ip, ua, hits, marks, resp.status, st, now, nav, refused_bot, hfp=fp)
         return resp
 
     def observe(self, site: Site, request: web.Request, ip: str, ua: str, hits: list[str], marks: list[str],
-                status: int, st: IpState, now: float, nav: bool = False, plain: bool = False, ja4h: str | None = None) -> None:
+                status: int, st: IpState, now: float, nav: bool = False, plain: bool = False, hfp: str | None = None) -> None:
         """Score and record one request. ``plain`` skips the behaviour rules (a refused bot, a move in the game)."""
         assert site.rules is not None
         path = request.path[:512]
@@ -613,7 +631,7 @@ class Sensor:
             return
         ev = {"site": site.name, "ip": ip, "t": now, "method": request.method, "path": path, "status": status,
               "ua": ua, "family": ua_family(ua), "country": request.headers.get("cf-ipcountry"),
-              "ray": request.headers.get("cf-ray"), "ja4h": ja4h}
+              "ray": request.headers.get("cf-ray"), "hfp": hfp}
         try:
             self.store.record_and_save(ev, res, ip, st)
         except Exception:  # never let bookkeeping take the site down
@@ -731,6 +749,8 @@ class Sensor:
             lk = k.lower()
             if lk in HOP_BY_HOP or lk in ("content-length", "x-forwarded-for", "x-real-ip", "cf-connecting-ip"):
                 continue
+            if lk == "content-encoding" and v.strip().lower() in DECODED_ENCODINGS:
+                continue      # the body below is already decoded
             if may_modify and lk == "accept-encoding":
                 continue
             headers.add(k, v)

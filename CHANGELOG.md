@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.2.2 (2026-12-22)
+
+- **Gzip request bodies reach the upstream intact.** aiohttp decodes gzip, deflate, br and zstd
+  request bodies before AgentMirage reads them, but the `Content-Encoding` header was still forwarded,
+  so the upstream tried to decode plain bytes and failed (every compressed POST since 0.1.0). The
+  header is now dropped for those encodings; other encodings pass through untouched.
+- **AI endpoint bodies: no silent gaps.** On `ai_endpoints`, the first `limits.body` bytes of a body
+  larger than the limit are now inspected (the full body is still streamed upstream). A body the
+  guard could not read (an encoding the server does not decode, multipart or binary, cut at the
+  limit) gets the 0-point `llm.uninspected_body` notice and a log line with the reason, so it shows
+  in the console instead of looking clean.
+- **LLM guard scope stated plainly.** The module and READMEs no longer claim "zero false positives";
+  they say what the heuristics cover (well-known English injection phrases, dangerous MCP
+  `tools/call` payloads) and what they do not (paraphrased, multilingual, encoded, indirect injection).
+- **`llm.token_dos` counts per site and address**, so a client busy on one site's AI endpoint is not
+  throttled on another's.
+- **The header fingerprint is no longer called JA4H.** JA4H is FoxIO's (FoxIO License 1.1, patent
+  pending) and our fingerprint is not compatible with it. Code, console, docs and MirageNet now say
+  "header fingerprint": `fingerprint.header_fingerprint()`, `FingerprintTracker`, the `events.hfp`
+  column (renamed from `ja4h` in place on start), and `fingerprint_clusters` / `fingerprint` in
+  community bundles (the old `ja4h_botnets` / `ja4h` keys are still accepted on merge).
+
 ## 0.2.1 (2026-12-22)
 
 - **Redis and syslog no longer block the proxy.** Both used blocking sockets on the event loop: an

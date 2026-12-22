@@ -2,7 +2,7 @@
 
 Exports an anonymized JSON intelligence bundle containing ONLY:
 * Approved AI framework User-Agent markers (``feed.*`` rules),
-* Distributed JA4H fingerprints observed across >= 5 distinct scored IPs,
+* HTTP header fingerprints (``fingerprint.py``) observed across >= 5 distinct scored IPs,
 * Aggregate rule-trigger counts.
 
 Visitor IP addresses, site hostnames, request paths, and query strings are NEVER included.
@@ -26,7 +26,8 @@ from . import __version__
 
 DEFAULT_REPO = "L4zyK0ala/AgentMirage"
 _FENCED_JSON = re.compile(r"```json\s*(\{.*?\})\s*```", re.S | re.I)
-_JA4H_RE = re.compile(r"^[a-z0-9]{12}_[0-9a-f]{12}_[0-9a-f]{12}$")
+_FP_RE = re.compile(r"^[a-z0-9]{12}_[0-9a-f]{12}_[0-9a-f]{12}$")
+LEGACY_CLUSTERS, LEGACY_FP = "ja4h_botnets", "ja4h"   # 0.2.0-0.2.1 key names, still accepted on merge
 _SLUG_RE = re.compile(r"^[a-z0-9_]{1,40}$")
 _RULE_RE = re.compile(r"^[a-z0-9_]+(\.[a-z0-9_]+)+$")
 
@@ -44,9 +45,9 @@ def export_bundle(db: sqlite3.Connection, st: Any, *, hours: int = 168,
         for s in settings.valid_signatures(st.signatures)
     ]
 
-    # 2. Rotating-IP JA4H fingerprints (only fingerprints seen across >= 5 distinct IPs; no IPs exported!)
+    # 2. Rotating-IP header fingerprints (only fingerprints seen across >= 5 distinct IPs; no IPs exported!)
     fp_clusters = [
-        {"ja4h": c["ja4h"], "distinct_ips": c["ips"], "events": c["events"]}
+        {"fingerprint": c["hfp"], "distinct_ips": c["ips"], "events": c["events"]}
         for c in campaigns.fingerprint_clusters(db, hours=hours, min_ips=5, now=now)
     ]
 
@@ -67,7 +68,7 @@ def export_bundle(db: sqlite3.Connection, st: Any, *, hours: int = 168,
         "window_hours": hours,
         "privacy": "no_ips_no_sites_no_paths",
         "markers": markers,
-        "ja4h_botnets": fp_clusters,
+        "fingerprint_clusters": fp_clusters,
         "rule_counts": rule_counts,
     }
 
@@ -96,8 +97,8 @@ MAX_ISSUE_URL_LEN = 6000     # GitHub rejects GET URLs above ~8 KB ("Your reques
 def github_issue_url(bundle: dict[str, Any], repo: str = DEFAULT_REPO) -> str:
     """Pre-filled GitHub New Issue URL carrying a guaranteed-valid, URL-safe anonymized bundle."""
     all_markers = list(bundle.get("markers") or [])
-    n_fps = len(bundle.get("ja4h_botnets") or [])
-    title = f"[MirageNet] Community intel: {len(all_markers)} markers, {n_fps} JA4H clusters"
+    n_fps = len(_clusters(bundle))
+    title = f"[MirageNet] Community intel: {len(all_markers)} markers, {n_fps} fingerprint clusters"
     base_url = f"https://github.com/{repo}/issues/new?"
 
     def build_url(markers_slice: list[dict[str, Any]], truncated: bool) -> str:
@@ -137,6 +138,16 @@ def extract_from_markdown(text: str) -> dict[str, Any]:
     return doc
 
 
+def _clusters(doc: dict[str, Any]) -> list[Any]:
+    """Fingerprint clusters of a bundle, under the current key or the 0.2.0-0.2.1 one."""
+    rows = doc.get("fingerprint_clusters") or doc.get(LEGACY_CLUSTERS) or []
+    return [f for f in rows if isinstance(f, dict)] if isinstance(rows, list) else []
+
+
+def _fp(f: dict[str, Any]) -> str:
+    return str(f.get("fingerprint") or f.get(LEGACY_FP) or "").strip()
+
+
 def merge_bundles(base: dict[str, Any], incoming: dict[str, Any], *, now: float | None = None) -> dict[str, Any]:
     """Validate and merge an anonymized ``incoming`` bundle into ``base`` (``community/feed.json``)."""
     if incoming.get("schema") != "agentmirage.community/v1":
@@ -161,15 +172,16 @@ def merge_bundles(base: dict[str, Any], incoming: dict[str, Any], *, now: float 
         else:
             by_val[key] = {"value": val, "framework": fw, "confidence": "medium", "op": op, "reports": 1}
 
-    # 2. JA4H rotating-IP botnets (strict format check, no raw IPs ever accepted)
+    # 2. Rotating-IP fingerprint clusters (strict format check, no raw IPs ever accepted)
     by_fp: dict[str, dict[str, Any]] = {
-        str(f["ja4h"]): dict(f) for f in (base.get("ja4h_botnets") or []) if isinstance(f, dict) and f.get("ja4h")
+        _fp(f): {**{k: v for k, v in f.items() if k != LEGACY_FP}, "fingerprint": _fp(f)}
+        for f in _clusters(base) if _fp(f)
     }
-    for f in incoming.get("ja4h_botnets") or []:
+    for f in _clusters(incoming):
         if not isinstance(f, dict):
             continue
-        fp = str(f.get("ja4h") or "").strip()
-        if not _JA4H_RE.fullmatch(fp):
+        fp = _fp(f)
+        if not _FP_RE.fullmatch(fp):
             continue
         ips = max(0, min(int(f.get("distinct_ips") or 0), 1_000_000))
         evs = max(0, min(int(f.get("events") or 0), 10_000_000))
@@ -178,7 +190,7 @@ def merge_bundles(base: dict[str, Any], incoming: dict[str, Any], *, now: float 
             by_fp[fp]["events"] = int(by_fp[fp].get("events", 0)) + evs
             by_fp[fp]["reporters"] = int(by_fp[fp].get("reporters", 1)) + 1
         else:
-            by_fp[fp] = {"ja4h": fp, "distinct_ips": ips, "events": evs, "reporters": 1}
+            by_fp[fp] = {"fingerprint": fp, "distinct_ips": ips, "events": evs, "reporters": 1}
 
     # 3. Aggregate rule counts
     counts: dict[str, int] = {k: int(v) for k, v in (base.get("rule_counts") or {}).items() if _RULE_RE.fullmatch(k)}
@@ -193,7 +205,7 @@ def merge_bundles(base: dict[str, Any], incoming: dict[str, Any], *, now: float 
         "privacy": "no_ips_no_sites_no_paths",
         "contributors": int(base.get("contributors") or 0) + 1,
         "markers": sorted(by_val.values(), key=lambda x: (-int(x.get("reports", 1)), x["value"].lower()))[:500],
-        "ja4h_botnets": sorted(by_fp.values(), key=lambda x: (-int(x.get("reporters", 1)), -int(x.get("distinct_ips", 0))))[:200],
+        "fingerprint_clusters": sorted(by_fp.values(), key=lambda x: (-int(x.get("reporters", 1)), -int(x.get("distinct_ips", 0))))[:200],
         "rule_counts": dict(sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))[:100]),
     }
 
@@ -206,7 +218,7 @@ def _cli(argv: list[str]) -> int:
         incoming = extract_from_markdown(raw) if "```" in raw else json.loads(raw)
         merged = merge_bundles(base, incoming)
         feed_path.write_text(json.dumps(merged, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-        print(f"merged into {feed_path}: {len(merged['markers'])} markers, {len(merged['ja4h_botnets'])} JA4H clusters")
+        print(f"merged into {feed_path}: {len(merged['markers'])} markers, {len(merged['fingerprint_clusters'])} fingerprint clusters")
         return 0
     sys.stderr.write("usage: python -m agentmirage.community merge <community/feed.json> <submission.md|json>\n")
     return 2

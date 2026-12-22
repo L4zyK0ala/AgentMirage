@@ -273,7 +273,7 @@ async def simulate(out: Path) -> None:
             (157.5, lambda: sim.hexstrike("198.51.100.66", "BR", 34)),                                    # gave up
             (163.0, lambda: sim.headless_spray("192.0.2.99", "VN")),
             (165.2, lambda: sim.cyberstrike("203.0.113.201", "HK")),
-            # Rotating-IP /24 scraper sharing one JA4H fingerprint (showcases campaign & JA4H panels on /clients)
+            # Rotating-IP /24 scraper sharing one header fingerprint (showcases the campaign & fingerprint panels on /clients)
             *[(166.0 + i * 0.02, (lambda ip=f"198.51.100.{210 + i}": sim.hit(
                 "shop.example", f"/products/item-{i}", ip,
                 "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
