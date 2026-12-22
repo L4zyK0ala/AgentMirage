@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.5.0 (2026-12-22)
+
+- **Management report.** A new page sums up any period of whole days in plain words: blocked attacks and bots, the change since the
+  period before, types, sites, countries, times of day, organised data collection, and what needs a decision. No IP addresses.
+  Print it, download it as one HTML file, or have it sent every week or month. The figures of each day are now kept for 400 days.
+- **Notifications.** A new page sends attacks, data collection, findings that wait for a decision, the daily summary and the report by
+  e-mail, Microsoft Teams, Slack, a signed webhook or Telegram. Each channel chooses its messages, how often attacks are
+  reported, and whether IP addresses are shortened. Attacks are grouped into one message per wave.
+- Telegram moved from the Settings page to the Notifications page. It works as before; its messages can now be chosen there too.
+- New environment variable `AGENTMIRAGE_SMTP_PASSWORD`.
+
 ## 0.4.1 (2026-12-22)
 
 - **Collectors that keep one pace** are now found when their headers differ, for example by a cookie that is set after the first call:

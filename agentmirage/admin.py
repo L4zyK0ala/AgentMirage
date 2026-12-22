@@ -1,10 +1,11 @@
-"""AgentMirage admin: read-only summary page/JSON on the LAN and the Telegram messages.
+"""AgentMirage admin: the console on the LAN, the notifications and the management report.
 
 Runs in its own container, apart from the internet-facing proxy: it is the only
-part with a way out (Telegram, crawler ranges, the feed watcher) and the only part
+part with a way out (notifications, crawler ranges, the feed watcher) and the only part
 bound to a LAN address. It opens the database read-only and writes files next to it:
 ``crawlers.json``, the verified crawler addresses the proxy reads (bots.py),
-``settings.json`` (console changes) and ``feeds.json`` (feed proposals, feeds.py).
+``settings.json`` (console changes), ``feeds.json`` (feed proposals, feeds.py), ``channels.json`` and ``alerts.json``
+(notifications, alerts.py) and ``days.json`` (one line of figures per day for the management report, report.py).
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import csv
+import datetime as dt
 import io
 import ipaddress
 import json
@@ -27,7 +29,8 @@ from urllib.parse import urlencode
 
 from aiohttp import web
 
-from . import blocklist, bots, campaign_page, campaigns, catalog, community, env, feeds, game_page, kb_page, metrics, notify, pace, pages, refusal, settings, store, syslog_out, webhook
+from . import alerts, alerts_page, blocklist, bots, campaign_page, campaigns, catalog, community, env, feeds, game_page, kb_page, metrics, notify, pace, pages, refusal, report, settings, store, syslog_out, webhook
+from . import local_tz
 from .engine import Rules
 from .i18n import t
 from .store import connect, soc, summary
@@ -50,19 +53,43 @@ PAGE_HEADERS = {
     "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "same-origin",
     "X-Frame-Options": "DENY"}
 CRAWLER_EVERY = 600  # seconds: reverse DNS for new claimants; the published ranges once a day
-NOTIFY_EVERY = 60    # seconds between looks at what is due for Telegram (notify.py)
+NOTIFY_EVERY = 60    # seconds between looks at what is due for the channels (notify.py, alerts.py)
 
 
-async def _notify_loop(app: web.Application, mode_now: Callable[[], str]) -> None:
-    if not notify.configured():
-        log.info("Telegram is not configured: no daily message, no game trap messages")
-        return
-    while True:
-        await asyncio.sleep(NOTIFY_EVERY)
+async def _notify_loop(app: web.Application, now_state: Callable[[], tuple[str, settings.Settings]], retention: int) -> None:
+    """Keep the figures of each finished day for the report, and send what is due."""
+    data, kept = Path(app[DB_PATH]).parent, None
+
+    async def step(what: str, fn: Callable[[], Any]) -> None:
         try:
-            await notify.tick(app[DB_PATH], mode_now(), time.time())
+            await fn()
         except Exception:
-            log.exception("notifications failed")
+            log.exception("%s failed", what)
+
+    async def keep() -> None:
+        nonlocal kept
+        local = dt.datetime.fromtimestamp(time.time(), local_tz())
+        if kept == local.date() or (local.hour == 0 and local.minute < 5):     # the proxy writes its last counters first
+            return
+        db = connect(app[DB_PATH], readonly=True)
+        try:
+            report.keep_days(db, data / report.FILE_NAME, local.date(), retention)
+        finally:
+            db.close()
+        kept = local.date()
+
+    async def telegram() -> None:
+        own = alerts.get(alerts.load(data / alerts.FILE_NAME), "telegram")
+        if alerts.usable(own):
+            await notify.tick(app[DB_PATH], now_state()[0], time.time(), events=own["events"])
+
+    async def channels() -> None:
+        mode, st = now_state()
+        await alerts.tick(app[DB_PATH], mode, time.time(), st)
+    while True:
+        await step("daily figures", keep)
+        await asyncio.sleep(NOTIFY_EVERY)
+        await asyncio.gather(step("Telegram", telegram), step("notifications", channels))
 
 
 async def _crawler_loop(app: web.Application) -> None:
@@ -376,9 +403,81 @@ def make_app(db_path: str, mode: str, config_path: str | None = None, background
         ctx = ctx_for(request, eff)
         bundle = db_read(lambda db: community.export_bundle(db, st))
         submit_url = community.github_issue_url(bundle)
-        return html(pages.settings_page(ctx, eff, st.blocks, st.history, notify.configured(),
-                                        notify.load(data_dir / notify.FILE_NAME)["daily_at"],
-                                        community_submit_url=submit_url))
+        return html(pages.settings_page(ctx, eff, st.blocks, st.history, community_submit_url=submit_url))
+
+    channels_path, alerts_path = data_dir / alerts.FILE_NAME, data_dir / alerts.STATE_NAME
+
+    def chosen(request: web.Request) -> tuple[str, dict[str, Any], str]:
+        """The period of the report page: its name, the report, and an error text."""
+        _, st, eff = state()
+        now = time.time()
+        today = dt.datetime.fromtimestamp(now, local_tz()).date()
+        name, error = request.query.get("range", "7d")[:20], ""
+        try:
+            first, last = report.period(name, today, request.query.get("from", "")[:10], request.query.get("to", "")[:10])
+        except ValueError as exc:
+            error, name = str(exc), "7d"
+            first, last = report.period(name, today)
+        title = alerts.load(channels_path)["report"]["name"]
+        return name, db_read(lambda db: report.build(db, data_dir / report.FILE_NAME, first, last, now, mode=eff["mode"], name=title,
+                                                     waiting=alerts.waiting(db, data_dir, st, now), defence=eff["campaign_defence"])), error
+
+    async def report_view(request: web.Request) -> web.Response:
+        name, d, error = chosen(request)
+        ctx = ctx_for(request, state()[2])
+        if error:
+            ctx.flash = "!" + error
+        return html(alerts_page.report_page(ctx, name, d, alerts.load(channels_path)))
+
+    async def report_file(request: web.Request) -> web.Response:
+        _, d, _ = chosen(request)
+        r = html(report.document(d))
+        if request.match_info["how"] == "download":
+            r.headers["Content-Disposition"] = f'attachment; filename="{report.file_name(d)}"'
+        return r
+
+    async def notifications_view(request: web.Request) -> web.Response:
+        ctx = ctx_for(request, state()[2])
+        cfg = alerts.load(channels_path)
+        edit = alerts.get(cfg, request.query.get("edit", "")[:40])
+        new = request.query.get("new", "")
+        return html(alerts_page.notifications_page(ctx, cfg, alerts.load_state(alerts_path), edit, new if new in alerts.KINDS else "",
+                                                   notify.load(data_dir / notify.FILE_NAME)))
+
+    async def alert_action(do: str, form: Any, st: settings.Settings, eff: dict[str, Any], who: str) -> str:
+        """The forms of the Notifications page. Returns the message to show, "!" first when something went wrong."""
+        cfg, now = alerts.load(channels_path), time.time()
+        if do == "channel_test":
+            c = alerts.get(cfg, str(form.get("id", "")))
+            if c is None:
+                return "!" + t("Unknown channel.", "Bilinmeyen kanal.")
+            ok, detail = await alerts.send(c, cfg["mail"], alerts.test_message())
+            alerts.note(alerts_path, c, "test", ok, detail, now)
+            return ("" if ok else "!") + f"{c['name']}: " + (t("test message sent", "deneme mesajı gönderildi") if ok else t("not sent", "gönderilemedi")) + f" ({detail})."
+        if do == "report_now":
+            to = [c for c in cfg["channels"] if alerts.usable(c) and "report" in c["events"]]
+            if not to:
+                return "!" + t("No channel gets the report. Tick “Management report” in a channel first.",
+                               "Raporu alan kanal yok. Önce bir kanalda “Yönetici raporu”nu işaretleyin.")
+            today = dt.datetime.fromtimestamp(now, local_tz()).date()
+            first, last = report.period("week", today)
+            m = db_read(lambda db: alerts.report_message(report.build(
+                db, data_dir / report.FILE_NAME, first, last, now, mode=eff["mode"], name=cfg["report"]["name"],
+                waiting=alerts.waiting(db, data_dir, st, now), defence=eff["campaign_defence"])))
+            got = await asyncio.gather(*(alerts.send(c, cfg["mail"], m) for c in to))
+            for c, (ok, detail) in zip(to, got, strict=True):
+                alerts.note(alerts_path, c, "report", ok, detail, now)
+            bad = [f"{c['name']} ({detail})" for c, (ok, detail) in zip(to, got, strict=True) if not ok]
+            return "!" + t("Not sent: ", "Gönderilemedi: ") + ", ".join(bad) if bad else t("Last week's report was sent.", "Geçen haftanın raporu gönderildi.")
+        try:
+            msg, cid = alerts.apply(do, form, cfg, st, who, now)
+        except ValueError as exc:
+            return "!" + str(exc)
+        alerts.save(channels_path, cfg)
+        st.save(settings_path)
+        if cid:
+            alerts.forget(alerts_path, cid)
+        return msg
 
     async def action(request: web.Request) -> web.Response:
         form = await request.post()
@@ -387,6 +486,10 @@ def make_app(db_path: str, mode: str, config_path: str | None = None, background
             back = "/"
         if not same_origin(request) or not secrets.compare_digest(str(form.get("token", "")), token):
             raise web.HTTPForbidden(text="This change did not come from the console page. Reload it and try again.\n")
+        if str(form.get("do", "")) in ("channel_test", "report_now"):      # these wait for another server, so not under the lock
+            _, st, eff = state()
+            msg = await alert_action(str(form["do"]), form, st, eff, request.remote or "?")
+            raise web.HTTPSeeOther(back + ("&" if "?" in back else "?") + urlencode({"msg": msg}))
         async with settings_lock:
             config, st, eff = state()
             who = request.remote or "?"
@@ -397,6 +500,11 @@ def make_app(db_path: str, mode: str, config_path: str | None = None, background
                     asyncio.get_running_loop().create_task(feed_run(app, known_sigs))
                 msg = t("Scan started; reload the page in a minute.", "Tarama başladı; bir dakika sonra sayfayı yenileyin.") \
                     if started else t("A scan is already running.", "Zaten bir tarama sürüyor.")
+                raise web.HTTPSeeOther(back + ("&" if "?" in back else "?") + urlencode({"msg": msg}))
+            if do in ("channel_save", "channel_switch", "channel_delete", "mail_server", "report_plan"):
+                msg = await alert_action(do, form, st, eff, who)
+                if do == "channel_save" and not msg.startswith("!"):
+                    back = "/notifications"                    # done: close the form
                 raise web.HTTPSeeOther(back + ("&" if "?" in back else "?") + urlencode({"msg": msg}))
             if do == "syslog_test":
                 cfg = syslog_out.SyslogConfig.from_dict(eff["syslog"])
@@ -409,14 +517,6 @@ def make_app(db_path: str, mode: str, config_path: str | None = None, background
                 ok, detail = await asyncio.get_running_loop().run_in_executor(
                     None, lambda: webhook.WebhookSender.send_test(wcfg))
                 msg = detail if ok else "!" + detail
-                raise web.HTTPSeeOther(back + ("&" if "?" in back else "?") + urlencode({"msg": msg}))
-            if do == "telegram_now":
-                text = db_read(lambda db: notify.daily_text(db, notify.yesterday(time.time()), eff["mode"],
-                                                            feeds.digest_line(feeds_path)))
-                msg = (t("Yesterday's summary was sent to Telegram.", "Dünün özeti Telegram'a gönderildi.")
-                       if await notify.send(text) else
-                       t("!Telegram did not take the message. Check the token and the chat id; the reason is in the admin log.",
-                         "!Telegram mesajı kabul etmedi. Token ve sohbet kimliğini kontrol edin; nedeni admin konteynerinin logunda."))
                 raise web.HTTPSeeOther(back + ("&" if "?" in back else "?") + urlencode({"msg": msg}))
             try:
                 if do.startswith("feed_"):
@@ -501,7 +601,11 @@ def make_app(db_path: str, mode: str, config_path: str | None = None, background
         return web.Response(text="ok\n")
 
     async def on_startup(app: web.Application) -> None:
-        app[NOTIFY] = asyncio.create_task(_notify_loop(app, lambda: state()[2]["mode"]))
+        def now_state() -> tuple[str, settings.Settings]:
+            _, st, eff = state()
+            return eff["mode"], st
+        retention = read_config(config_path).get("retention_days")
+        app[NOTIFY] = asyncio.create_task(_notify_loop(app, now_state, retention if isinstance(retention, int) else 30))
         app[CRAWLERS] = asyncio.create_task(_crawler_loop(app))
         app[FEEDS] = asyncio.create_task(_feeds_loop(app, known_sigs))
 
@@ -516,10 +620,11 @@ def make_app(db_path: str, mode: str, config_path: str | None = None, background
     for path, handler in (("/", overview), ("/events", events), ("/clients", clients), ("/client", client),
                           ("/campaigns", campaigns_view), ("/visitors", visitors),
                           ("/rules", rules_view), ("/bots", bots_view), ("/proposals", proposals_view),
-                          ("/game", game_view), ("/kb", kb_view), ("/settings", settings_view)):
+                          ("/game", game_view), ("/kb", kb_view), ("/report", report_view), ("/notifications", notifications_view), ("/settings", settings_view)):
         app.router.add_get(path, handler)
     app.router.add_post("/action", action)
     app.router.add_get("/events/export.{fmt}", events_export)
+    app.router.add_get("/report/{how:print|download}", report_file)
     app.router.add_get("/api/summary", api)
     app.router.add_get("/feed/community.json", community_feed)
     app.router.add_get("/feed/blocked.{fmt}", feed)

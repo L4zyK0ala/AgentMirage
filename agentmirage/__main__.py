@@ -54,7 +54,7 @@ def main(argv: list[str] | None = None) -> int:
     sv.add_argument("--port", type=int, default=8080)
     sv.add_argument("--verdict-port", type=int, default=int(env("VERDICT_PORT", "0") or 0),
                     help="also answer forward-auth questions (nginx auth_request, Traefik, Caddy) on this port; 0 = off")
-    ad = sub.add_parser("admin", help="run the console and send the Telegram messages")
+    ad = sub.add_parser("admin", help="run the console and send the notifications")
     ad.add_argument("--db", default="/data/agentmirage.sqlite3")
     ad.add_argument("--host", default="0.0.0.0")
     ad.add_argument("--port", type=int, default=8140)

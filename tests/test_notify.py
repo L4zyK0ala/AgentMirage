@@ -136,17 +136,19 @@ class Counter(ProxyTests):
         db.close()
 
 
-class SettingsPanel(Console):
-    async def test_send_now(self):
+class OnThePage(Console):
+    async def test_telegram_channel(self):
         with mock.patch.dict("os.environ", {"TELEGRAM_BOT_TOKEN": "", "TELEGRAM_CHAT_ID": ""}):
-            self.assertIn("not set up", await (await self.get("/settings")).text())
+            page = await (await self.get("/notifications")).text()
+            self.assertIn("not set up", page)
+            self.assertNotIn('value="channel_test"', page)
         with mock.patch.dict("os.environ", {"TELEGRAM_BOT_TOKEN": "1:x", "TELEGRAM_CHAT_ID": "1"}), \
                 mock.patch.object(notify, "send", mock.AsyncMock(return_value=True)) as send:
-            self.assertIn("connected", await (await self.get("/settings")).text())
-            r = await self.post({"token": await self.token(), "back": "/settings", "do": "telegram_now"})
-            self.assertIn("sent+to+Telegram", r.headers["Location"])
+            r = await self.post({"token": await self.token(), "back": "/notifications", "do": "channel_test", "id": "telegram"})
+            self.assertIn("test+message+sent", r.headers["Location"])
             send.assert_awaited_once()
-            self.assertEqual((await self.post({"token": "x", "do": "telegram_now"})).status, 403)
+            self.assertIn("working", await (await self.get("/notifications")).text())
+            self.assertEqual((await self.post({"token": "x", "do": "channel_test", "id": "telegram"})).status, 403)
             send.assert_awaited_once()
 
 

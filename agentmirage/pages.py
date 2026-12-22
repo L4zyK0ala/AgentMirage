@@ -99,6 +99,8 @@ ICONS = {
     "clients": '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/>',
     "campaigns": '<circle cx="12" cy="12" r="3"/><circle cx="5" cy="5" r="2"/><circle cx="19" cy="5" r="2"/><circle cx="5" cy="19" r="2"/><circle cx="19" cy="19" r="2"/><path d="M6.5 6.5l3.3 3.3M17.5 6.5l-3.3 3.3M6.5 17.5l3.3-3.3M17.5 17.5l-3.3-3.3"/>',
     "visitors": '<circle cx="10" cy="8" r="4"/><path d="M3 21c0-4 3-6 7-6 1.6 0 3 .3 4.2 1"/><path d="M16 19l2 2 4-4"/>',
+    "report": '<path d="M6 3h9l4 4v14H6z"/><path d="M9.5 17v-3M12.5 17v-6M15.5 17v-4"/>',
+    "notifications": '<path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 21h4"/>',
     "rules": '<path d="M9 11l3 3 8-8"/><path d="M20 12v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h9"/>',
     "bots": '<rect x="4" y="8" width="16" height="12" rx="2"/><path d="M12 4v4M9 13h.01M15 13h.01M9 17h6"/>',
     "proposals": '<path d="M12 3v3M5.6 5.6l2.1 2.1M3 12h3M18.4 5.6l-2.1 2.1M21 12h-3"/><path d="M9 18h6M10 21h4"/><path d="M12 8a5 5 0 0 0-3 9h6a5 5 0 0 0-3-9z"/>',
@@ -116,6 +118,7 @@ def nav_groups() -> list[tuple[str, list[tuple[str, str, str]]]]:
             ("clients", "/clients", t("Clients", "İstemciler")),
             ("campaigns", "/campaigns", t("Campaigns", "Kampanyalar")),
             ("visitors", "/visitors", t("Blocked visitors", "Engellenen ziyaretçiler")),
+            ("report", "/report", t("Management report", "Yönetici raporu")),
         ]),
         (t("Detection & traps", "Tespit ve tuzaklar"), [
             ("rules", "/rules", t("Rules", "Kurallar")),
@@ -125,6 +128,7 @@ def nav_groups() -> list[tuple[str, list[tuple[str, str, str]]]]:
         ]),
         (t("System", "Sistem"), [
             ("kb", "/kb", t("Knowledge base", "Bilgi bankası")),
+            ("notifications", "/notifications", t("Notifications", "Bildirimler")),
             ("settings", "/settings", t("Settings & SIEM", "Ayarlar ve SIEM")),
         ]),
     ]
@@ -674,6 +678,8 @@ def _change(action: str) -> str:
         "tarpit": t("Endless API trap", "Sonsuz API tuzağı"),
         "community_share": t("MirageNet community feed", "MirageNet topluluk akışı"),
         "syslog": t("Syslog export", "Syslog dışa aktarımı"), "webhook": "Webhook",
+        "channel": t("Notification channel", "Bildirim kanalı"), "mail_server": t("Mail server", "Posta sunucusu"),
+        "report_plan": t("Scheduled report", "Zamanlanmış rapor"),
         "feed_approve": t("Marker approved", "İşaret onaylandı"), "feed_reject": t("Marker rejected", "İşaret reddedildi"),
         "feed_remove": t("Marker removed", "İşaret kaldırıldı"),
         "feed_approve_high": t("High-confidence markers approved", "Güven düzeyi yüksek işaretler onaylandı"),
@@ -824,7 +830,6 @@ def bots_page(ctx: Ctx, sites: dict[str, dict[str, Any]], crawlers: list[dict[st
 
 
 def settings_page(ctx: Ctx, eff: dict[str, Any], blocks: dict[str, float], history: list[dict[str, Any]],
-                  telegram: bool = False, telegram_last: float | None = None,
                   community_submit_url: str = "") -> str:
     mode_txt = (t("Block: clients at 100 points and declared bots (where the policy is on) get 403.",
                   "Engelleme: 100 puana ulaşan istemciler ve (politikanın açık olduğu yerde) botlar 403 alır.")
@@ -867,19 +872,6 @@ def settings_page(ctx: Ctx, eff: dict[str, Any], blocks: dict[str, float], histo
     hist = (f"<div class='scroll'><table class='feed'><thead><tr><th>{t('Time', 'Zaman')}</th><th>{t('Change', 'Değişiklik')}</th>"
             f"<th>{t('Detail', 'Ayrıntı')}</th><th>{t('From', 'Kaynak')}</th></tr></thead><tbody>{hrows}</tbody></table></div>"
             if hrows else _empty(t("Nothing changed from the console yet.", "Konsoldan henüz bir şey değiştirilmedi.")))
-    if telegram:
-        tg = (f"<div class='body rowact'><span class='chip on'>{t('connected', 'bağlı')}</span>"
-              f"{form(ctx, 'telegram_now', t('Send yesterday’s summary now', 'Dünün özetini şimdi gönder'), cls='btn small')}"
-              f"<span class='muted small'>{_e(t('last daily message: ', 'son günlük mesaj: ') + _ago(telegram_last, ctx.now))}</span></div>")
-    else:
-        tg = ("<div class='body rowact'><span class='chip'>" + t("not set up", "ayarlı değil") + "</span><span class='muted small'>"
-              + t("Fill TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in the deployment's .env and restart.",
-                  "Kurulumun .env dosyasında TELEGRAM_BOT_TOKEN ve TELEGRAM_CHAT_ID alanlarını doldurup yeniden başlatın.") + "</span></div>")
-    tg += "<p class='note'>" + t("Every day at 09:00: what was refused the day before. And one message when an agent starts "
-                                 "playing the game trap, at most one per IP and five in 24 h.",
-                                 "Her gün 09:00'da bir önceki günün engellenenleri. Ayrıca bir ajan oyun tuzağında oynamaya "
-                                 "başlayınca bir mesaj; 24 saatte IP başına en fazla bir, toplam en fazla beş.") + "</p>"
-
     # -- Syslog / SIEM export panel
     sl = eff.get("syslog") or {"host": "", "port": 514, "proto": "udp", "fmt": "cef", "min_level": "none"}
     sl_on = bool(eff.get("syslog_enabled"))
@@ -961,7 +953,7 @@ def settings_page(ctx: Ctx, eff: dict[str, Any], blocks: dict[str, float], histo
         f"<a class='btn small' href='/metrics'>{t('Open /metrics', '/metrics aç')}</a></div>"
     )
 
-    body = f"""<div class="grid">{_panel(t("Mode", "Mod"), mode, "c6", "")}{_panel("Telegram", tg, "c6", "")}</div>
+    body = f"""<div class="grid">{_panel(t("Mode", "Mod"), mode, "c12", "")}</div>
 <div class="grid">{_panel(t("Traps, sharing and metrics", "Tuzaklar, paylaşım ve ölçümler"), adv, "c12", "")}</div>
 <div class="grid">{_panel(t("Syslog / SIEM export", "Syslog / SIEM dışa aktarımı"), sl_form, "c12", t("UDP/TCP · CEF / RFC 5424 / JSON", "UDP/TCP · CEF / RFC 5424 / JSON"))}</div>
 <div class="grid">{_panel(t("Active response webhook", "Engel bildirimi webhook'u"), wh_form, "c12", t("HTTP POST · HMAC-SHA256", "HTTP POST · HMAC-SHA256"))}</div>

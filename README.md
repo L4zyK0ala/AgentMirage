@@ -10,7 +10,7 @@ their own exploits and keep going at machine speed. AgentMirage is an awareness 
 practical sensor: it shows you whether they are already knocking, and gives you a way to
 stop them.
 
-> Status: 0.4.1, active development. Runs in production in front of a few small sites. Expect the
+> Status: 0.5.0, active development. Runs in production in front of a few small sites. Expect the
 > rule catalog to change often.
 
 > **How this was built.** Most of the code, rules and documentation were written by an AI
@@ -40,6 +40,14 @@ stop them.
 console shows who is playing right now, for how long, and whether a script or a model picks the moves.
 
 ![Game trap page with one agent playing live and four players over the week](docs/img/game.png)
+
+**Management report.** A period in plain words with charts and the change since the period before, free of IP addresses; print it, download it as one HTML file, or have it sent each week or month.
+
+![Management report for seven days: a summary in words, key figures, a chart per day and the types of attack](docs/img/report.png)
+
+**Notifications.** Attacks, collectors and findings that wait for a decision, by e-mail, Microsoft Teams, Slack, webhook or Telegram.
+
+![Notifications page with four channels, the mail server, the scheduled report and the recent deliveries](docs/img/notifications.png)
 
 **Settings & SIEM.** Live toggles for mode, the endless API trap, MirageNet community intel, Prometheus `/metrics`, Syslog/SIEM (CEF/RFC 5424/JSON), and HMAC-signed webhooks.
 
@@ -245,9 +253,25 @@ No JavaScript, strict CSP, every logged value escaped. Set `AGENTMIRAGE_TZ` (IAN
 `UTC` or `Europe/Berlin`, or `UTC±HH`, default `UTC+3`) to control the console clock and daily
 rollover.
 
-Telegram can get one message a day at 09:00 with the statistics of the day before, and one when an
-agent starts playing the game trap (at most one per address and five in 24 hours). Those messages
-contain client addresses and User-Agents.
+### Notifications and the management report
+
+On the **Notifications** page you add channels: **e-mail** (SMTP), **Microsoft Teams** (a Workflows
+webhook), **Slack** (an incoming webhook), a **webhook** of your own (JSON, HMAC-signed) and
+**Telegram** (`TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` in the environment). Each channel chooses
+its messages: attacks (all, or only AI tools and break-in attempts), data collection, findings that
+wait for a decision, the game trap, the daily summary at 09:00 and the management report.
+
+Attacks are grouped, so a wave from a thousand addresses is one message; the next one waits 15
+minutes, an hour or four hours. Messages can contain client addresses, which leave your network with
+them; choose shortened addresses per channel if they should not. Mail passwords and webhook
+addresses are kept in `channels.json` next to the database, readable by its owner only, and never
+shown again; `AGENTMIRAGE_SMTP_PASSWORD` keeps the mail password out of that file. Set
+`AGENTMIRAGE_CONSOLE_URL` to get links to the console.
+
+The **Management report** page covers any period of whole days up to a year. The figures of each day
+are kept for 400 days in `days.json`, without addresses, so reports reach further back than the 30
+days of recorded requests. History starts with the days that are still in the database when you
+update.
 
 The map uses country outlines from Natural Earth (public domain; `tools/build_worldmap.py`).
 

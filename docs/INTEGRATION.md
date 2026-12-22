@@ -342,6 +342,9 @@ Add it to `/etc/cron.d/agentmirage-nft` every 1–2 minutes; it uses `ETag` (`30
 
 ### 11. Instant Push Webhook (n8n, Shuffle SOAR, Custom Firewall APIs)
 
+This webhook sends one message per blocked address, for programs. For grouped messages to people (e-mail, Teams, Slack, ticket systems) use the
+**Notifications** page; its own webhook sends `{"event": "alert.attack", "title", "text", "link", "data"}` with the same signature header.
+
 1. Open **Settings & SIEM → Active response webhook**, set your receiver URL and an optional **HMAC secret**, click **Save Webhook**, and click **Send test webhook**.
 2. AgentMirage sends an immediate HTTP `POST` on `ip.blocked` (once per block window) and `ip.unblocked`:
    ```json

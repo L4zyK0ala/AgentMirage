@@ -240,8 +240,8 @@ def _choose(link) -> str:
                                   "8080 proxy, 8081 yük dengeleyicinin soruları, 8140 konsol (internete açılmaz)")),
         (t("Stored", "Saklanan"), t("address, User-Agent and path of requests that scored; no query string, no body; 30 days (retention_days)",
                                     "puan alan isteklerin adresi, User-Agent'ı ve yolu; sorgu dizgesi ve gövde saklanmaz; 30 gün (retention_days)")),
-        (t("Sent out", "Dışarı giden"), t("nothing, unless you switch on Telegram, syslog, the webhook or community reports; bot address and marker lists are downloaded",
-                                          "siz Telegram, syslog, webhook ya da topluluk raporunu açmadıkça hiçbir şey; bot adresi ve imza listeleri indirilir"))))
+        (t("Sent out", "Dışarı giden"), t("nothing, unless you switch on notifications, syslog, the webhook or community reports; bot address and marker lists are downloaded",
+                                          "siz bildirimleri, syslog'u, webhook'u ya da topluluk raporunu açmadıkça hiçbir şey; bot adresi ve imza listeleri indirilir"))))
     return (f'<h2>{t("Which way fits you?", "Hangi yol size uygun?")}</h2>'
             f'<p class="lead">{_e(t("There are four ways to install AgentMirage. All start in observe mode, in which nothing is refused, and all can be undone with one change.", "AgentMirage dört yolla kurulabilir. Hepsi hiçbir şeyin reddedilmediği izleme modunda başlar ve tek değişiklikle geri alınır."))}</p>'
             f'<div class="ways">{cards}</div>'

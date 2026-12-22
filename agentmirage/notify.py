@@ -1,4 +1,4 @@
-"""Telegram messages, sent by the admin container only.
+"""Telegram's own messages, sent by the admin container only. The other channels, and Telegram's other messages, are in alerts.py.
 
 * Every day at 09:00 (UTC+3) one message with the statistics of the day before: what was refused, attacks apart from
   ordinary bots, compared with the day before that. It is sent on quiet days too, so silence means something broke.
@@ -169,8 +169,8 @@ def player_text(p: dict[str, Any]) -> str:
 
 # ---------------------------------------------------------------------------------------------- what is due now
 
-async def tick(db_path: str, mode: str, now: float, sender: Any = send) -> None:
-    """Send what is due. Called about once a minute; a message that fails is tried again on a later call."""
+async def tick(db_path: str, mode: str, now: float, sender: Any = send, events: tuple[str, ...] | list[str] = ("daily", "game")) -> None:
+    """Send what is due, of the kinds in ``events``. Called about once a minute; a message that fails is tried again on a later call."""
     data = Path(db_path).parent
     path = data / FILE_NAME
     st = load(path)
@@ -187,14 +187,14 @@ async def tick(db_path: str, mode: str, now: float, sender: Any = send) -> None:
     day = yesterday(now)
     db = store.connect(db_path, readonly=True)
     try:
-        if HOUR <= local.hour < GIVE_UP and st["daily"] != day.isoformat():
+        if "daily" in events and HOUR <= local.hour < GIVE_UP and st["daily"] != day.isoformat():
             text = daily_text(db, day, mode, feeds.digest_line(data / feeds.FILE_NAME))
             if not await out(text):
                 return
             st["daily"], st["daily_at"] = day.isoformat(), now
             save(path, st)
         st["players"] = {ip: ts for ip, ts in st["players"].items() if ts > now - 86400}
-        for p in store.players_since(db, now - PLAYER_FRESH, game.PLAYED_AFTER):
+        for p in store.players_since(db, now - PLAYER_FRESH, game.PLAYED_AFTER) if "game" in events else ():
             if p["ip"] in st["players"] or len(st["players"]) >= PLAYER_MAX:
                 continue
             if not await out(player_text(p)):

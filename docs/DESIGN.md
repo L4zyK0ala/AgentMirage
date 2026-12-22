@@ -90,7 +90,7 @@ tunnel / CDN / load balancer ──► agentmirage proxy ──┬─► upstrea
 * **Static sites** are served like Cloudflare Workers static assets (`_headers`, trailing-slash
   handling, `404.html`); `_headers` is re-read when it changes.
 * **Separation** (compose files from the wizard): the proxy has no published admin port; the
-  admin container opens the database read-only, is the only part with a way out (Telegram) and
+  admin container opens the database read-only, is the only part with a way out (notifications) and
   binds to the address you choose. Both run read-only, without capabilities.
 * **Honeytokens** of every site are checked on every site: loot from one decoy used against
   another service still counts.
@@ -148,6 +148,24 @@ but stopping.
 too; `notify.json` remembers it, so a restart neither repeats nor loses it, and a failed send is retried until 21:00.
 Refusals come from `refused_daily`, which counts every 403 per day, site and address (in memory, written every 30 s):
 `events` keeps only requests that added points and would miss most of what a blocked client sends.
+
+## Notifications
+
+`agentmirage/alerts.py`, admin container only, once a minute. Each channel keeps the id of the last event it covered, so a
+failed message is tried again after ten minutes with everything that came since, and a dead address holds up no other channel.
+An attack is news when an address reaches the block level for the first time in 24 hours; a collector is news once, until it has been
+quiet for 24 hours. A channel gets at most 40 messages a day besides the daily summary and the report. A new or changed
+channel starts from now.
+
+What an attacker can write is never markup: Slack gets `plain_text` objects, Teams gets text runs, e-mail is escaped.
+Redirects are not followed, because a redirected POST turns into an empty GET that looks like a success. Webhook addresses are secrets:
+no log line, error or page names them. The proxy never reads `channels.json`.
+
+## Management report
+
+`agentmirage/report.py`. `days.json` holds one record per finished day, written shortly after midnight, without addresses. A
+period is compared with the one before only when every day of that one has records. Addresses are counted once per day, because
+the records cannot tell whether two days saw the same one.
 
 ## Known limits and roadmap
 

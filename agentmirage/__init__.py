@@ -1,6 +1,6 @@
 """AgentMirage: detect and block AI-driven offensive tooling against web services."""
 
-__version__ = "0.4.1"
+__version__ = "0.5.0"
 
 import datetime as _dt
 import os as _os

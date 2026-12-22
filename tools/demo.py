@@ -360,7 +360,26 @@ async def simulate(out: Path) -> None:
     shutil.rmtree(work, ignore_errors=True)
     # the docs folder is gone: point the config at a placeholder so the console can still read the site list
     (out / "agentmirage.yaml").write_text(CONFIG.format(upstream="http://app:3000", docs="/srv/sites/docs"))
+    channels(out)
     print(f"wrote {db} ({len(events)} visits and attacks over {DAYS} days)")
+
+
+def channels(out: Path) -> None:
+    """Sample notification channels with a few deliveries; nothing is ever sent, because the console runs without its timer."""
+    from agentmirage import alerts
+    now = time.time()
+    base = {"on": True, "gap": 60, "scope": "serious"}
+    rows = [{**base, "id": "soc", "kind": "email", "name": "Security team", "to": ["soc@shop.example", "it@shop.example"], "events": ["attack", "campaign", "decision", "report"]},
+            {**base, "id": "ops", "kind": "teams", "name": "Operations", "url": "https://workflows.example/hook/a1b2c3d4", "events": ["attack", "daily"], "ips": False},
+            {**base, "id": "dev", "kind": "slack", "name": "#web-alerts", "url": "https://hooks.slack.com/services/T000/B000/x9f2c", "events": ["attack", "decision"]}, alerts.telegram()]
+    alerts.save(out / alerts.FILE_NAME, {"channels": rows, "report": {"every": "both", "name": "Shop Ltd"}, "mail": {
+        "host": "smtp.shop.example", "port": 587, "security": "starttls", "user": "", "password": "", "sender": "agentmirage@shop.example"}})
+    path = out / alerts.STATE_NAME
+    path.unlink(missing_ok=True)
+    c = {x["id"]: x for x in alerts.load(out / alerts.FILE_NAME)["channels"]}
+    for cid, event, ok, detail, ago in (("soc", "report", True, "accepted by the mail server", 27), ("ops", "daily", True, "HTTP 202", 5), ("soc", "attack", True, "accepted by the mail server", 1.5),
+                                        ("ops", "attack", True, "HTTP 202", 1.5), ("dev", "attack", True, "HTTP 200", 1.5)):
+        alerts.note(path, c[cid], event, ok, detail, now - ago * 3600)
 
 
 def serve(out: Path, port: int) -> None:
@@ -378,6 +397,8 @@ SHOTS = [   # file, path, window height
     ("campaigns", "/campaigns?hours=168", 1080),
     ("install", "/kb?guide=install", 1180),
     ("client", None, 900),
+    ("report", "/report?range=7d", 1240),
+    ("notifications", "/notifications", 1080),
     ("settings", "/settings", 1280),
     ("kb", "/kb", 1130),
 ]

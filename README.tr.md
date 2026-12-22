@@ -10,7 +10,7 @@ zincirliyor, kendi istismar kodlarını yazıyor ve makine hızında ilerliyorla
 farkındalık projesi hem de pratik bir sensör: bu araçların kapınızı çalıp çalmadığını gösterir
 ve onları durdurmanın bir yolunu verir.
 
-> Durum: 0.4.1, aktif geliştirme. Birkaç küçük sitenin önünde canlıda çalışıyor. Kural kataloğu
+> Durum: 0.5.0, aktif geliştirme. Birkaç küçük sitenin önünde canlıda çalışıyor. Kural kataloğu
 > sık değişecek.
 
 > **Nasıl yapıldı.** Kodun, kuralların ve belgelerin çoğunu, projenin sahibinin yönlendirmesiyle
@@ -42,6 +42,14 @@ ve onları durdurmanın bir yolunu verir.
 seçtiğini gösterir.
 
 ![Oyun tuzağı sayfası: canlı oynayan bir ajan ve hafta boyunca dört oyuncu](docs/img/game.png)
+
+**Yönetici raporu.** Bir dönemin sade anlatımı, grafikleri ve önceki döneme göre değişimi; IP adresi içermez. Yazdırılır, tek HTML dosyası olarak indirilir ya da her hafta veya ay gönderilir.
+
+![Yedi günlük yönetici raporu: yazılı özet, özet sayılar, gün gün grafik ve saldırı türleri](docs/img/report.png)
+
+**Bildirimler.** Saldırılar, veri toplayıcılar ve karar bekleyen bulgular; e-posta, Microsoft Teams, Slack, webhook ya da Telegram ile.
+
+![Dört kanalı, posta sunucusunu, zamanlanmış raporu ve son gönderimleri gösteren Bildirimler sayfası](docs/img/notifications.png)
 
 **Ayarlar ve SIEM.** Mod, sonsuz API tuzağı, MirageNet topluluk akışı, Prometheus `/metrics`, Syslog/SIEM (CEF/RFC 5424/JSON) ve HMAC imzalı engel bildirimi webhook'u.
 
@@ -251,7 +259,15 @@ Değişiklikler veritabanının yanındaki `settings.json` dosyasına yazılır 
 
 Konsolu yalnızca özel bir adrese (ev ağı ya da VPN) bağlayın; paylaşımlı ağlarda `AGENTMIRAGE_ADMIN_TOKEN` tanımlayarak HTTP Basic Auth veya Bearer token zorunlu kılabilirsiniz (`/healthz` hariç). Konsol değişikliği yalnızca kendi sayfasından kabul eder: aynı Origin başlığı ve süreç başına bir form anahtarı gerekir. Host olarak da yalnızca bir IP adresine ya da `localhost`'a cevap verir; alan adıyla ulaşıyorsanız `AGENTMIRAGE_CONSOLE_HOSTS` değişkenine yazın. Saat dilimi varsayılan olarak `UTC+3`'tür ve `AGENTMIRAGE_TZ` (ör. `UTC`, `Europe/Istanbul`) ile değiştirilebilir.
 
-Konsolda JavaScript yok, CSP katı ve kaydedilen her değer kaçışlanıyor. Telegram'a her gün 09:00'da bir önceki günün istatistikleri, bir ajan oyun tuzağında oynamaya başlayınca da bir mesaj gidebilir (24 saatte adres başına en fazla bir, toplam beş). Bu mesajlarda istemci adresleri ve User-Agent'lar yer alır.
+Konsolda JavaScript yok, CSP katı ve kaydedilen her değer kaçışlanıyor.
+
+### Bildirimler ve yönetici raporu
+
+Kanallar **Bildirimler** sayfasından eklenir: **e-posta** (SMTP), **Microsoft Teams** (Workflows webhook'u), **Slack** (incoming webhook), kendi **webhook**'unuz (JSON, HMAC imzalı) ve **Telegram** (ortam değişkenleri `TELEGRAM_BOT_TOKEN` ve `TELEGRAM_CHAT_ID`). Her kanal kendi mesajlarını seçer: saldırılar (hepsi ya da yalnız YZ araçları ve sızma denemeleri), veri toplama, karar bekleyen bulgular, oyun tuzağı, 09.00'daki günlük özet ve yönetici raporu.
+
+Saldırılar gruplanır: bin adresten gelen dalga tek mesajdır, sonraki mesaj 15 dakika, bir saat ya da dört saat bekler. Mesajlarda istemci adresleri bulunabilir ve bunlar mesajla birlikte ağınızdan çıkar; istemiyorsanız kanalda kısaltılmış adresi seçin. Posta parolası ve webhook adresleri veritabanının yanındaki `channels.json` dosyasında durur; dosyayı yalnız sahibi okuyabilir ve bu değerler konsolda bir daha gösterilmez. `AGENTMIRAGE_SMTP_PASSWORD` kullanırsanız parola dosyaya hiç yazılmaz. Mesajlarda konsol bağlantısı için `AGENTMIRAGE_CONSOLE_URL` ayarlayın.
+
+**Yönetici raporu** sayfası, bir yıla kadar tam günlerden oluşan her dönemi kapsar. Her günün sayıları adres içermeden `days.json` dosyasında 400 gün saklanır; bu yüzden raporlar 30 günlük istek kayıtlarından daha geriye gidebilir. Geçmiş, güncelleme anında veritabanında duran günlerle başlar.
 
 Haritadaki ülke sınırları Natural Earth'ten (public domain, `tools/build_worldmap.py`).
 

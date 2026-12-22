@@ -806,6 +806,9 @@ def day_stats(db: sqlite3.Connection, day: dt.date) -> dict[str, Any]:
             n, ips = out.get(r[key], (0, set()))
             out[r[key]] = (n + r["n"], ips | {r["ip"]})
         return sorted(((k, n, len(ips)) for k, (n, ips) in out.items()), key=lambda x: (-x[1], str(x[0])))
+    by_site: dict[str, list[int]] = {}               # site -> [attacks, bots], refused requests
+    for r in rows.values():
+        by_site.setdefault(r["site"], [0, 0])[r["category"] == "bot"] += r["n"]
     refused_ips = {r["ip"] for r in rows.values()}
     frameworks = [(r["fw"], r["n"]) for r in db.execute(
         """SELECT j.value AS fw, COUNT(DISTINCT ip) AS n FROM events e, json_each(e.frameworks) j
@@ -830,6 +833,6 @@ def day_stats(db: sqlite3.Connection, day: dt.date) -> dict[str, Any]:
     return {"campaigns": scraping_campaigns(db, 24, end, until=end), "paces": paces(db, 24, now=end - 1, until=end),
             "attacks": sum(r["n"] for r in attacks), "attack_ips": len({r["ip"] for r in attacks}),
             "bots": sum(r["n"] for r in bots), "bot_ips": len({r["ip"] for r in bots}),
-            "categories": group("category"), "countries": group("country"),
+            "categories": group("category"), "countries": group("country"), "by_site": by_site,
             "top": sorted(attacks, key=lambda r: -r["n"])[:5], "frameworks": frameworks, "rules": rules,
             "passed": len(suspects - refused_ips), "game": played}

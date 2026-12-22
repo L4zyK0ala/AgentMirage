@@ -83,7 +83,7 @@ details.more>.note{padding-top:0}
 .tabs a+a{border-left:1px solid var(--line)}
 .tabs a:hover{color:var(--text)}
 .tabs a[aria-current]{background:var(--raised);color:var(--text);font-weight:500}
-input[type=text],input[type=search],input[type=number],select{font:13px var(--sans);height:32px;background:var(--field);color:var(--text);
+input[type=text],input[type=search],input[type=number],input[type=password],input[type=date],select{font:13px var(--sans);height:32px;background:var(--field);color:var(--text);
 border:1px solid var(--line-2);border-radius:var(--r-s);padding:0 10px;max-width:100%;min-width:0}
 input::placeholder{color:var(--muted);opacity:1}
 input:focus,select:focus,:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
@@ -232,6 +232,14 @@ a.tag:hover{color:var(--text);background:#282b30}
 .field label{display:block;font-size:12.5px;color:var(--text-2);margin-bottom:5px}
 .field input,.field select{width:100%}
 .field.wide{grid-column:span 2}
+.ticks{border:0;margin:16px 0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px 28px;min-width:0}
+.ticks legend{padding:0;margin-bottom:10px;font-size:12.5px;color:var(--text-2)}
+.tick{display:flex;gap:10px;align-items:flex-start;cursor:pointer}
+.tick input{margin:3px 0 0;flex:none;accent-color:var(--accent);width:15px;height:15px}
+.tick b{display:block;font-weight:500}
+.tick small{display:block;color:var(--muted);font-size:12.5px;line-height:1.45}
+.form-end{margin-top:18px}
+.rowact.ends{justify-content:flex-end;flex-wrap:nowrap}
 
 /* game trap */
 .lives{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));border-top:1px solid var(--line)}
