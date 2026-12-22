@@ -158,81 +158,94 @@ color:var(--side-muted);font-size:11px;padding:10px 12px;line-height:1.65}
 .mode .drop{position:absolute;right:0;top:calc(100% + 8px);z-index:5;width:340px;background:var(--panel);border:1px solid var(--line);
 border-radius:var(--radius);padding:16px;box-shadow:var(--shadow-lg)}
 .mode .drop p{margin:0 0 12px;color:var(--text-2);font-size:12.5px}
-.btn,.seg{font:600 12px/1 var(--sans);border-radius:7px;padding:8px 13px;border:1px solid var(--line-2);background:var(--panel);
+.btn,.seg{font:600 12px/1 var(--sans);border-radius:7px;padding:8px 13px;border:1px solid var(--line-2);background:var(--panel-2);
 color:var(--text);cursor:pointer;white-space:nowrap;transition:border-color .15s,background .15s,color .15s;text-decoration:none;display:inline-flex;align-items:center;gap:6px}
-.btn:hover,.seg:hover{border-color:var(--accent);color:var(--accent);background:var(--panel-2)}
-.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
-.btn.primary:hover{background:#0369a1;border-color:#0369a1;color:#fff}
-.btn.danger{border-color:color-mix(in srgb,var(--sev-critical) 55%,transparent);background:color-mix(in srgb,var(--sev-critical) 8%,var(--panel));color:var(--sev-critical)}
+.btn:hover,.seg:hover{border-color:var(--accent);color:var(--accent-2);background:#1c2333}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff;box-shadow:0 0 12px rgba(59,130,246,.28)}
+.btn.primary:hover{background:#2563eb;border-color:#2563eb;color:#fff}
+.btn.danger{border-color:color-mix(in srgb,var(--sev-critical) 55%,transparent);background:color-mix(in srgb,var(--sev-critical) 14%,var(--panel));color:#fca5a5}
 .btn.danger:hover{background:var(--sev-critical);border-color:var(--sev-critical);color:#fff}
 .btn.small{padding:5px 10px;font-size:11.5px}
 .act{display:inline-flex;gap:6px;align-items:center;margin:0}
-.segs{display:inline-flex;border:1px solid var(--line-2);border-radius:7px;overflow:hidden;background:var(--panel-2)}
+.segs{display:inline-flex;border:1px solid var(--line-2);border-radius:7px;overflow:hidden;background:#0d1017}
 .segs .act{display:flex}
 .seg{border:0;border-radius:0;background:transparent;color:var(--muted);padding:7px 11px}
-.res{display:inline-flex;align-items:center;gap:5px;font:700 11px/1 var(--sans);padding:5px 9px;border-radius:999px;white-space:nowrap;
-border:1px solid var(--line);background:var(--panel-2);color:var(--text-2)}
-.res.refused{background:color-mix(in srgb,var(--sev-critical) 12%,var(--panel));border-color:color-mix(in srgb,var(--sev-critical) 40%,transparent);color:var(--sev-critical)}
-.res.trap{border-color:color-mix(in srgb,var(--accent) 45%,transparent);background:var(--accent-dim);color:var(--accent)}
-.seg.on{background:var(--panel);color:var(--accent);box-shadow:0 1px 2px rgba(15,23,42,.08);display:inline-flex;align-items:center}
-.segs.warn .seg.on{background:color-mix(in srgb,var(--sev-critical) 14%,var(--panel));color:var(--sev-critical)}
-input[type=text],input[type=search],input[type=number],select{font:12.5px var(--mono);background:var(--panel);color:var(--text);
+.res{display:inline-flex;align-items:center;gap:5px;font:700 11px/1 var(--sans);padding:5px 9px;border-radius:6px;white-space:nowrap;
+border:1px solid var(--line-2);background:var(--panel-2);color:var(--text-2)}
+.res.refused{background:color-mix(in srgb,var(--sev-critical) 18%,transparent);border-color:color-mix(in srgb,var(--sev-critical) 45%,transparent);color:#fca5a5}
+.res.trap{border-color:color-mix(in srgb,var(--accent) 45%,transparent);background:var(--accent-dim);color:var(--accent-2)}
+.seg.on{background:var(--accent-dim);color:var(--accent-2);display:inline-flex;align-items:center}
+.segs.warn .seg.on{background:color-mix(in srgb,var(--sev-critical) 20%,transparent);color:#fca5a5}
+input[type=text],input[type=search],input[type=number],select{font:12.5px var(--mono);background:#0d1017;color:var(--text);
 border:1px solid var(--line-2);border-radius:7px;padding:7px 10px;transition:border-color .15s,box-shadow .15s}
 input[type=text]:focus,input[type=search]:focus,input[type=number]:focus,select:focus,.btn:focus-visible,.seg:focus-visible,a:focus-visible{
-outline:none;border-color:var(--accent);box-shadow:0 0 0 3px rgba(2,132,199,.16)}
-.flash{margin:0 0 16px;padding:11px 15px;border-radius:var(--radius);border:1px solid color-mix(in srgb,var(--sev-good) 40%,transparent);
-background:color-mix(in srgb,var(--sev-good) 10%,var(--panel));font-size:13px;color:var(--text)}
-.flash.err{border-color:color-mix(in srgb,var(--sev-critical) 45%,transparent);background:color-mix(in srgb,var(--sev-critical) 10%,var(--panel));color:var(--sev-critical)}
-.ipl{color:var(--accent);text-decoration:none;font-weight:500}
+outline:none;border-color:var(--accent);box-shadow:0 0 0 3px rgba(59,130,246,.22)}
+.flash{margin:0 0 16px;padding:11px 15px;border-radius:var(--radius);border:1px solid color-mix(in srgb,var(--sev-good) 45%,transparent);
+background:color-mix(in srgb,var(--sev-good) 12%,var(--panel));font-size:13px;color:#bbf7d0}
+.flash.err{border-color:color-mix(in srgb,var(--sev-critical) 50%,transparent);background:color-mix(in srgb,var(--sev-critical) 14%,var(--panel));color:#fecaca}
+.ipl{color:var(--accent-2);text-decoration:none;font-weight:500}
 .ipl:hover{text-decoration:underline}
 .kv{display:grid;grid-template-columns:160px 1fr;gap:8px 16px;font-size:13px}
 .kv dt{color:var(--muted)}
 .kv dd{margin:0;min-width:0;word-break:break-word}
 /* Log explorer search & quick filters */
-.searchbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:14px 16px 10px;background:var(--panel-2);border-bottom:1px solid var(--line)}
-.searchbar .q{flex:1 1 280px;font:13px var(--sans);padding:8px 12px;background:var(--panel)}
+.searchbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:14px 16px 10px;background:#131720;border-bottom:1px solid var(--line)}
+.searchbar .q{flex:1 1 280px;font:13px var(--sans);padding:8px 12px;background:#0b0e14}
 .filters{display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:10px 16px 12px;border-bottom:1px solid var(--line);background:var(--panel)}
 .qchips{display:flex;gap:6px;flex-wrap:wrap;align-items:center;padding:9px 16px;border-bottom:1px solid var(--line);background:var(--panel);font-size:11.5px}
 .qchip{display:inline-flex;align-items:center;gap:5px;padding:4px 10px;border-radius:999px;border:1px solid var(--line-2);
 background:var(--panel-2);color:var(--text-2);text-decoration:none;font:500 11.5px/1.2 var(--sans);transition:all .15s}
-.qchip:hover{border-color:var(--accent);color:var(--accent);background:var(--accent-dim)}
-.qchip.on{background:var(--side);border-color:var(--side);color:var(--side-bright)}
+.qchip:hover{border-color:var(--accent);color:var(--accent-2);background:var(--accent-dim)}
+.qchip.on{background:var(--accent);border-color:var(--accent);color:#fff}
 .qchips .spacer{margin-left:auto;display:flex;gap:6px}
-.pager{display:flex;gap:10px;align-items:center;justify-content:flex-end;padding:11px 16px;color:var(--muted);font-size:12px;border-top:1px solid var(--line);background:var(--panel-2)}
-.pager a{color:var(--accent);text-decoration:none;font-weight:600}
+.pager{display:flex;gap:10px;align-items:center;justify-content:flex-end;padding:11px 16px;color:var(--muted);font-size:12px;border-top:1px solid var(--line);background:#131720}
+.pager a{color:var(--accent-2);text-decoration:none;font-weight:600}
 .pager a:hover{text-decoration:underline}
 .feed .path{max-width:520px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;word-break:normal}
 .rowact{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
 .grid.top{align-items:start}
 input[type=text],input[type=search]{max-width:100%;min-width:0}
 .act{flex-wrap:wrap}
-.chip{display:inline-flex;align-items:center;gap:6px;font:600 11px/1 var(--mono);padding:4px 9px;border-radius:999px;
+.chip{display:inline-flex;align-items:center;gap:6px;font:600 11px/1 var(--mono);padding:4px 9px;border-radius:6px;
 background:var(--panel-2);border:1px solid var(--line-2);color:var(--text-2);white-space:nowrap}
-.chip.on{border-color:color-mix(in srgb,var(--sev-good) 45%,transparent);background:color-mix(in srgb,var(--sev-good) 10%,var(--panel));color:var(--sev-good)}
-.chip.off{border-color:color-mix(in srgb,var(--sev-critical) 45%,transparent);background:color-mix(in srgb,var(--sev-critical) 10%,var(--panel));color:var(--sev-critical)}
+.chip.on{border-color:color-mix(in srgb,var(--sev-good) 45%,transparent);background:color-mix(in srgb,var(--sev-good) 14%,transparent);color:#86efac}
+.chip.off{border-color:color-mix(in srgb,var(--sev-critical) 45%,transparent);background:color-mix(in srgb,var(--sev-critical) 14%,transparent);color:#fca5a5}
 .note{color:var(--muted);font-size:12px;margin:0;padding:12px 16px}
 .stack{display:grid;gap:14px;align-content:start}
 .form-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;align-items:end}
 .field label{display:block;font:600 10.5px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin-bottom:5px}
 .field input,.field select{width:100%}
-/* world map + live attack arcs (pure CSS/SVG, zero JS) */
+/* Threat detection zero-JS collapsible alert cards (Obsidian SOC sidebar) */
+.td-list{display:flex;flex-direction:column;gap:8px;padding:12px}
+.td-item{background:var(--panel-2);border:1px solid var(--line);border-radius:9px;overflow:hidden;transition:border-color .15s}
+.td-item[open]{border-color:var(--line-2);background:#181e2a}
+.td-item summary{list-style:none;cursor:pointer;padding:11px 13px;display:flex;align-items:center;gap:10px}
+.td-item summary::-webkit-details-marker{display:none}
+.td-item summary .td-t{font:600 12.5px/1.25 var(--sans);color:var(--text);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.td-item summary .td-sub{display:block;font:400 11px/1.3 var(--mono);color:var(--muted);margin-top:2px}
+.td-item summary::after{content:"›";color:var(--muted);font:700 16px/1 var(--sans);transition:transform .15s}
+.td-item[open] summary::after{transform:rotate(90deg);color:var(--accent-2)}
+.td-det{padding:0 13px 12px;border-top:1px solid var(--line);padding-top:10px;font-size:12px;color:var(--text-2);display:grid;gap:6px}
+.td-det .td-meta{display:flex;justify-content:space-between;gap:8px;font-family:var(--mono);font-size:11.5px}
+.td-det .btn{justify-content:center;width:100%;margin-top:4px}
+/* world map + live attack arcs (dark obsidian dotted cyber map, pure CSS/SVG, zero JS) */
 .map{padding:12px 16px 14px}
-.map svg{display:block;width:100%;height:auto}
-.map path.land{stroke:var(--panel);stroke-width:.6;fill:var(--f,#e2e8f0);transition:fill .15s}
-.map path.land:hover{stroke:var(--side);stroke-width:1}
-.map .arc-bg{fill:none;stroke-width:1.4;opacity:.22}
-.map .arc{fill:none;stroke-width:2;stroke-linecap:round;stroke-dasharray:8 14;animation:arcflow 2.4s linear infinite}
-@keyframes arcflow{from{stroke-dashoffset:44}to{stroke-dashoffset:0}}
-.map .beacon-ring{fill:none;stroke-width:1.5;opacity:.75;transform-box:fill-box;transform-origin:center;animation:beacon 2.2s ease-out infinite}
-@keyframes beacon{0%{transform:scale(.6);opacity:.9}100%{transform:scale(2.4);opacity:0}}
-.map .hub-ring{fill:none;stroke:#0284c7;stroke-width:1.8;transform-box:fill-box;transform-origin:center;animation:beacon 2.6s ease-out infinite}
+.map svg{display:block;width:100%;height:auto;background:#0b0e14;border:1px solid var(--line);border-radius:9px}
+.map path.land{stroke:#1d2433;stroke-width:.6;fill:var(--f,#1b2230);transition:fill .15s}
+.map path.land:hover{stroke:#60a5fa;stroke-width:1}
+.map .arc-bg{fill:none;stroke-width:1.4;opacity:.26}
+.map .arc{fill:none;stroke-width:2.1;stroke-linecap:round;stroke-dasharray:7 14;animation:arcflow 2.3s linear infinite}
+@keyframes arcflow{from{stroke-dashoffset:42}to{stroke-dashoffset:0}}
+.map .beacon-ring{fill:none;stroke-width:1.6;opacity:.85;transform-box:fill-box;transform-origin:center;animation:beacon 2.2s ease-out infinite}
+@keyframes beacon{0%{transform:scale(.6);opacity:.95}100%{transform:scale(2.5);opacity:0}}
+.map .hub-ring{fill:none;stroke:#38bdf8;stroke-width:1.8;transform-box:fill-box;transform-origin:center;animation:beacon 2.6s ease-out infinite}
 @media (prefers-reduced-motion:reduce){.map .arc,.map .beacon-ring,.map .hub-ring{animation:none}}
 .map .lg{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px;color:var(--muted);font-size:11px}
 .map .lg i{display:inline-block;width:22px;height:9px;border-radius:3px;background:var(--f)}
 .tbl-countries td{padding:7px 12px}
 /* Balanced panel heights & internal scrollboxes on Overview */
 .scroll.box.sm{max-height:175px}
-.scroll.box.md{max-height:360px}
+.scroll.box.md{max-height:365px}
 .panel.stretch{display:flex;flex-direction:column}
 .panel.stretch>.body{flex:1;display:flex;flex-direction:column;justify-content:center}
 .grid.eq{align-items:stretch}
@@ -324,8 +337,8 @@ def world() -> dict[str, Any]:
     return json.loads(WORLD.read_text(encoding="utf-8"))
 
 
-# Sequential, one hue (magnitude, not state): light to dark on the light surface. Zero stays the neutral land colour.
-MAP_STEPS = ("#a9cde9", "#73aedb", "#3f8cc6", "#1f69a6", "#0d4778")
+# Dark-mode electric sapphire scale for scored countries on the obsidian cyber map.
+MAP_STEPS = ("#172e4f", "#1d4ed8", "#2563eb", "#3b82f6", "#60a5fa")
 MAP_BINS = (1, 3, 6, 11, 26)          # lower bounds: 1–2, 3–5, 6–10, 11–25, 26+
 _PAIR_RE = re.compile(r"(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)")
 # Coordinates on the 1000x430 Natural Earth projection for small countries omitted from 110m polygons.
@@ -430,8 +443,11 @@ def world_map(rows: list[dict[str, Any]], recent: list[dict[str, Any]] | None = 
         extra = " · " + t("not on the map: ", "haritada yok: ") + ", ".join(
             f'{_e(r["country"])} ({r["clients"]})' for r in unmapped[:6])
     return (f'<div class="map"><svg viewBox="0 0 {w["width"]:g} {w["height"]:g}" role="img" '
-            f'aria-label="{_e(t("Clients by country", "Ülkelere göre istemciler"))}">{"".join(paths)}'
-            f'<g class="live-arcs">{"".join(overlays)}</g></svg>'
+            f'aria-label="{_e(t("Clients by country", "Ülkelere göre istemciler"))}">'
+            f'<defs><pattern id="am-dots" width="6" height="6" patternUnits="userSpaceOnUse">'
+            f'<circle cx="2" cy="2" r="1.15" fill="rgba(148,163,184,0.16)"/></pattern></defs>'
+            f'<rect width="100%" height="100%" fill="url(#am-dots)"/>'
+            f'{"".join(paths)}<g class="live-arcs">{"".join(overlays)}</g></svg>'
             f'<div class="lg">{t("Clients:", "İstemci:")} {legend}<span>{extra}</span>{live_note}</div></div>')
 
 
@@ -531,6 +547,31 @@ def feed(ctx: Ctx, rows: list[dict[str, Any]], limit: int = 40) -> str:
             f"</tr></thead><tbody>{''.join(out)}</tbody></table></div>")
 
 
+def threat_detections(ctx: Ctx, recent: list[dict[str, Any]], limit: int = 6) -> str:
+    """Zero-JS collapsible Threat Detection alert cards (first item expanded by default)."""
+    if not recent:
+        return _empty(t("No active detections in this range.", "Bu aralıkta etkin tehdit tespiti yok."))
+    cards = []
+    for idx, r in enumerate(recent[:limit]):
+        rules = json.loads(r.get("scored") or "[]")
+        primary = rules[0] if rules else (r.get("category") or "event")
+        sev = SEVERITY.get(r["level"], SEVERITY["none"])
+        is_open = " open" if idx == 0 else ""
+        cards.append(
+            f'<details class="td-item"{is_open}>'
+            f'<summary><span class="dot" style="--c:var({sev["var"]})"></span>'
+            f'<span class="td-t">{_e(primary)}<span class="td-sub">{_e(_ago(r["ts"], ctx.now))} · {_e(r["ip"])}</span></span>'
+            f'</summary>'
+            f'<div class="td-det">'
+            f'<div class="td-meta"><span class="muted">{t("Target", "Hedef")}</span><span>{_e(r["site"])}</span></div>'
+            f'<div class="td-meta"><span class="muted">{t("Path", "Yol")}</span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:190px">{_e(r["method"])} {_e(r["path"])}</span></div>'
+            f'<div class="td-meta"><span class="muted">{t("Severity", "Önem")}</span><span>{sev_chip(r["level"])}</span></div>'
+            f'<a class="btn small" href="/client?{urlencode({"ip": r["ip"]})}">{t("More details →", "Ayrıntılar →")}</a>'
+            f'</div></details>'
+        )
+    return f'<div class="scroll box md" style="border-top:0"><div class="td-list">{"".join(cards)}</div></div>'
+
+
 def overview(ctx: Ctx, s: dict[str, Any], soc: dict[str, Any], countries: list[dict[str, Any]],
              ref: dict[str, int], manual: int) -> str:
     rng = dict(ranges()).get(ctx.hours, f"{ctx.hours} h")
@@ -544,21 +585,24 @@ def overview(ctx: Ctx, s: dict[str, Any], soc: dict[str, Any], countries: list[d
 {kpis(s, soc, ref, manual)}
 <div class="grid eq">
   {_panel(t("Live attack map", "Canlı saldırı haritası"), world_map(countries, s["recent"], ctx.now), "c8 stretch", t(f"live vectors & scored origins · {rng}", f"canlı saldırı hatları ve kaynaklar · {rng}"))}
-  {_panel(t("Top countries", "En çok gelen ülkeler"), ct_box, "c4", rng)}
+  {_panel(t("Threat detection", "Tehdit tespiti"), threat_detections(ctx, s["recent"]), "c4", t("live alerts", "canlı uyarılar"))}
 </div>
 <div class="grid eq">
   {_panel(t("Event timeline", "Olay zaman çizelgesi"), _timeline(soc), "c8 stretch", t("by severity", "önem düzeyine göre"))}
+  {_panel(t("Top countries", "En çok gelen ülkeler"), ct_box, "c4", rng)}
+</div>
+<div class="grid eq">
+  {_panel(t("Riskiest clients", "En riskli istemciler"), actors_box, "c8", t("by score, top 15", "puana göre, ilk 15"))}
   <div class="c4 stack">
     {_panel(t("Threat classes", "Tehdit sınıfları"), cats_box, "", t("clients", "istemci"))}
     {_panel(t("Top rules", "En sık kurallar"), rules_box, "", "")}
   </div>
 </div>
 <div class="grid eq">
-  {_panel(t("Riskiest clients", "En riskli istemciler"), actors_box, "c8", t("by score, top 15", "puana göre, ilk 15"))}
+  {_panel(t("Latest events", "Son olaylar"), feed(ctx, s["recent"], 12).replace("<div class='scroll'>", "<div class='scroll box md'>", 1) +
+    f'<div class="pager"><a href="/events?{urlencode({"hours": ctx.hours})}">{t("All events →", "Tüm olaylar →")}</a></div>', "c8", "")}
   {_panel(t("AI framework watchlist", "YZ çerçevesi izleme listesi"), _watchlist(soc, ctx.now), "c4", rng)}
-</div>
-<div class="grid">{_panel(t("Latest events", "Son olaylar"), feed(ctx, s["recent"], 15) +
-    f'<div class="pager"><a href="/events?{urlencode({"hours": ctx.hours})}">{t("All events →", "Tüm olaylar →")}</a></div>', "c12", "")}</div>"""
+</div>"""
     return shell(ctx, "overview", t("Overview", "Genel bakış"),
                  t("What reached the sites and what the shield did", "Sitelere ne geldi, kalkan ne yaptı"),
                  body, refresh=30)

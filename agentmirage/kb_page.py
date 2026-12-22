@@ -55,28 +55,28 @@ def _arch_svg() -> str:
 </svg>"""
 
 
-def _mockup(title: str, breadcrumb: str, rows: list[tuple[str, str]], accent: str = "#0284c7",
+def _mockup(title: str, breadcrumb: str, rows: list[tuple[str, str]], accent: str = "#3b82f6",
             action_label: str = "OK / Apply") -> str:
-    """Crisp SVG UI screen preview showing exactly which fields to fill in a 3rd-party console."""
+    """Crisp dark-obsidian SVG UI screen preview showing which fields to fill in a 3rd-party console."""
     y = 66
     fields = []
     for k, v in rows:
         fields.append(
-            f'<text x="18" y="{y + 13}" fill="#64748b" font-size="9.5" font-family="sans-serif">{_e(k)}</text>'
-            f'<rect x="148" y="{y}" width="254" height="20" rx="4" fill="#f8fafc" stroke="#cbd5e1"/>'
-            f'<text x="156" y="{y + 13}" fill="#0f172a" font-size="9.5" font-family="monospace">{_e(v[:36])}</text>'
+            f'<text x="18" y="{y + 13}" fill="#7b8799" font-size="9.5" font-family="sans-serif">{_e(k)}</text>'
+            f'<rect x="148" y="{y}" width="254" height="20" rx="4" fill="#0d1017" stroke="#2c3548"/>'
+            f'<text x="156" y="{y + 13}" fill="#e2e8f0" font-size="9.5" font-family="monospace">{_e(v[:36])}</text>'
         )
         y += 27
     h = y + 34
     return (
         f'<svg class="kb-svg" viewBox="0 0 420 {h}" role="img" aria-label="{_e(title)}">'
-        f'<rect x="0" y="0" width="420" height="{h}" rx="8" fill="#ffffff" stroke="#cbd5e1"/>'
-        f'<rect x="0" y="0" width="420" height="30" rx="8" fill="#0f172a"/>'
-        f'<rect x="0" y="22" width="420" height="8" fill="#0f172a"/>'
+        f'<rect x="0" y="0" width="420" height="{h}" rx="8" fill="#11141b" stroke="#2c3548"/>'
+        f'<rect x="0" y="0" width="420" height="30" rx="8" fill="#0a0c10"/>'
+        f'<rect x="0" y="22" width="420" height="8" fill="#0a0c10"/>'
         f'<circle cx="14" cy="15" r="3.5" fill="#ef4444"/><circle cx="26" cy="15" r="3.5" fill="#f59e0b"/><circle cx="38" cy="15" r="3.5" fill="#22c55e"/>'
-        f'<text x="52" y="18.5" fill="#f8fafc" font-size="10" font-weight="600" font-family="sans-serif">{_e(title)}</text>'
-        f'<rect x="0" y="30" width="420" height="24" fill="#f1f5f9"/>'
-        f'<text x="16" y="45" fill="#475569" font-size="9" font-family="monospace">{_e(breadcrumb)}</text>'
+        f'<text x="52" y="18.5" fill="#f1f5f9" font-size="10" font-weight="600" font-family="sans-serif">{_e(title)}</text>'
+        f'<rect x="0" y="30" width="420" height="24" fill="#161b24"/>'
+        f'<text x="16" y="45" fill="#9aa4b2" font-size="9" font-family="monospace">{_e(breadcrumb)}</text>'
         f'{"".join(fields)}'
         f'<rect x="318" y="{y + 4}" width="84" height="22" rx="5" fill="{accent}"/>'
         f'<text x="360" y="{y + 18}" text-anchor="middle" fill="#ffffff" font-size="9.5" font-weight="600" font-family="sans-serif">{_e(action_label)}</text>'
