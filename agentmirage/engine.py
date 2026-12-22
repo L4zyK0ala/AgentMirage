@@ -11,6 +11,7 @@ import ipaddress
 import re
 from collections import deque
 from dataclasses import dataclass, field
+from functools import lru_cache
 from typing import Any, Iterable
 
 ASSET_RE = re.compile(
@@ -40,6 +41,7 @@ UA_FAMILY_RULES: list[tuple[str, re.Pattern[str]]] = [
 _PCT_RE = re.compile(r"(?:%[0-9a-fA-F]{2})+")
 
 
+@lru_cache(maxsize=2048)          # asked several times per request, and most visitors share a few hundred User-Agents
 def ua_family(ua: str) -> str:
     if not ua or not ua.strip():
         return "empty"

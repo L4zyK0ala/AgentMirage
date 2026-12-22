@@ -10,7 +10,7 @@ zincirliyor, kendi istismar kodlarını yazıyor ve makine hızında ilerliyorla
 farkındalık projesi hem de pratik bir sensör: bu araçların kapınızı çalıp çalmadığını gösterir
 ve onları durdurmanın bir yolunu verir.
 
-> Durum: 0.6.0, aktif geliştirme. Birkaç küçük sitenin önünde canlıda çalışıyor. Kural kataloğu
+> Durum: 0.6.1, aktif geliştirme. Birkaç küçük sitenin önünde canlıda çalışıyor. Kural kataloğu
 > sık değişecek.
 
 > **Nasıl yapıldı.** Kodun, kuralların ve belgelerin çoğunu, projenin sahibinin yönlendirmesiyle
@@ -176,6 +176,42 @@ Bir internet servis sağlayıcısı, barındırma şirketi ya da çok sunuculu b
 yerleşik (harici paket gerektirmeyen) RESP2 istemcisiyle tüm proxy düğümleri arasında IP puanlarını
 ve engel pencerelerini gerçek zamanlı paylaşabilirsiniz. Yazmalar arka planda yapılır; Redis
 erişilemezse düğüm yerel bellekle çalışır ve 30 sn sonra yeniden dener, istekler yavaşlamaz.
+
+### Boyutlandırma
+
+Bir sensör süreci bir işlemci çekirdeği kullanır. Aşağıdaki değerler [`tools/bench.py`](tools/bench.py) ile, 2017 model bir masaüstü
+işlemcinin (Intel i5-7600T) tek çekirdeğinde ölçüldü: 12 KB'lık sayfalar, 50.000 ziyaretçi adresi, %1 tarayıcı araç.
+
+| Mod | Süreç başına en yüksek | İstek başına işlemci süresi | 700 istek/sn'de eklenen bekleme (ortanca / %99) | Planlama değeri |
+|---|---|---|---|---|
+| Karar modu (proxy'niz sorar) | 1.700 istek/sn | 0,6 ms | 1,7 / 4,9 ms | 1.000 istek/sn |
+| Ters proxy (trafiği taşır) | 980 istek/sn | 1,0 ms | 2,2 / 6,3 ms, arkadaki sunucu dahil | 600 istek/sn |
+
+Bir site için karşılığı, en yoğun an ortalamanın 2,5 katı kabul edilerek:
+
+| Ortalama yük | Günlük istek | Sensör, karar modu | Sensör, ters proxy | Karar modu için sunucu | 30 günlük disk |
+|---|---|---|---|---|---|
+| 20 istek/sn | 1,7 milyon | 1 | 1 | 1 vCPU, 1 GB RAM | 5 GB |
+| 100 istek/sn | 8,6 milyon | 1 | 1 | 2 vCPU, 2 GB RAM | 10 GB |
+| 300 istek/sn | 26 milyon | 1 | 2 | 2 vCPU, 2 GB RAM | 20 GB |
+| 1.000 istek/sn | 86 milyon | 3 | 5 | 4 vCPU, 4 GB RAM | 50 GB |
+
+Konsol da bu sunucuda çalışır. Her sensöre 1 GB'a kadar bellek ayırın: 50.000 ziyaretçiye kadar son istekler, günün sayaçları ve
+kampanya denetimi için son bir saat bellekte tutulur. Diske yalnızca bir kurala uyan istekler yazılır, her biri yaklaşık 1 KB; disk
+sütunu tüm isteklerin %1'ini varsayar.
+
+* **Megabit değil, istek sayın.** Belirleyici olan istek hızıdır; karar modunda sayfalar sensörden hiç geçmez.
+* **Durağan dosyaları dışarıda bırakın.** Karar modunda görsel, betik ve stil dosyaları için soru sormayın (nginx'te ilgili `location`
+  içinde `auth_request off;`). Birçok sitede yük yarıya iner.
+* **Birden çok sensör:** Her ziyaretçiyi hep aynı sensöre gönderin (nginx: istemci adresi üzerinden `hash` ve `consistent`) ya da
+  puanları `AGENTMIRAGE_REDIS_URL` ile paylaştırın. Her sensörün kendi veritabanı vardır, bir konsol tek veritabanını gösterir; hepsini
+  SIEM'inizde birleştirin.
+* **Yoğun istek saldırılarına karşı kalkan değildir.** On dakikada binlerce istek gönderen bir adres, istek başına birkaç kat işlemci
+  süresi harcatır (böyle dört adresle yapılan denemede 3 ms). Yük dengeleyicinizin ya da WAF'ınızın hız sınırı önde kalsın.
+* Kampanya denetimi 30 saniyede bir sensörü kısa süre bekletir: sensör başına 300 istek/sn'de yaklaşık 0,3 sn, 800 istek/sn'de 0,8 sn.
+* **Loglar:** `agentmirage replay` saniyede yaklaşık 4.000 satır okur; bir milyon satır dört dakika kadar sürer.
+
+Donanım değişir, kendinizinkini ölçün: `python tools/bench.py`. Kendi yükünüzdeki cevap süreleri için: `python tools/bench.py --rate 300`.
 
 ## Ortak adresler
 

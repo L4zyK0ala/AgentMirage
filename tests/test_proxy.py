@@ -6,6 +6,7 @@ import re
 import sqlite3
 import tempfile
 import textwrap
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -13,7 +14,9 @@ from unittest import mock
 from aiohttp import web
 from aiohttp.test_utils import AioHTTPTestCase, TestServer
 
-from agentmirage import pages, proxy
+from agentmirage import catalog, pages, proxy
+from agentmirage.engine import Event, IpState, Rules
+from agentmirage.proxy import Sensor
 from agentmirage.store import connect, countries, refused, soc, summary, traffic
 
 BROWSER = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36"
@@ -534,6 +537,20 @@ class SharedAddressObserved(ProxyTests):
     async def test_observe_mode_refuses_nothing(self):
         r = await self.req("/wp-admin/install.php", ip="2a06:98c0:3600::103")
         self.assertEqual(r.status, 404)
+
+
+class IdleClients(unittest.TestCase):
+    def test_history_goes_and_points_stay(self):
+        rules = Rules(catalog.compiled(catalog.load()))
+        sensor = types.SimpleNamespace(cfg=types.SimpleNamespace(sites=[types.SimpleNamespace(rules=rules)]), states={})
+        now = 1_000_000.0
+        for ip, at in (("192.0.2.1", now - rules.max_window - 1), ("192.0.2.2", now - 5)):
+            st = sensor.states[ip] = IpState()
+            st.observe(rules, Event(t=at, path="/", status=200, family="browser", hits=[]))
+            st.points = 40.0
+        Sensor.forget_idle(sensor, now)
+        self.assertEqual([len(s.events) for s in sensor.states.values()], [0, 1])
+        self.assertEqual([s.points for s in sensor.states.values()], [40.0, 40.0])
 
 
 class ClientIpTests(unittest.TestCase):

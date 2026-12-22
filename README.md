@@ -10,7 +10,7 @@ their own exploits and keep going at machine speed. AgentMirage is an awareness 
 practical sensor: it shows you whether they are already knocking, and gives you a way to
 stop them.
 
-> Status: 0.6.0, active development. Runs in production in front of a few small sites. Expect the
+> Status: 0.6.1, active development. Runs in production in front of a few small sites. Expect the
 > rule catalog to change often.
 
 > **How this was built.** Most of the code, rules and documentation were written by an AI
@@ -171,6 +171,41 @@ For multi-node setups, set `AGENTMIRAGE_REDIS_URL` (e.g. `redis://:pass@redis:63
 per-IP scores and block windows across proxy instances via the built-in zero-dependency RESP2
 client. Writes go through a background thread; if Redis is unreachable the node answers from
 local memory and retries after 30 s, so an outage never slows requests down.
+
+### Sizing
+
+One sensor process uses one processor core. Measured with [`tools/bench.py`](tools/bench.py) on one core of a 2017 desktop processor
+(Intel i5-7600T), 12 KB pages, 50,000 visitor addresses, 1% scanners:
+
+| Mode | Maximum per process | Processor time per request | Added wait at 700 req/s (median / 99%) | Plan with |
+|---|---|---|---|---|
+| Verdict (your proxy asks) | 1,700 req/s | 0.6 ms | 1.7 / 4.9 ms | 1,000 req/s |
+| Reverse proxy (carries the traffic) | 980 req/s | 1.0 ms | 2.2 / 6.3 ms, upstream included | 600 req/s |
+
+What that means for a site, planned for a peak of 2.5 times the average:
+
+| Average load | Requests per day | Sensors, verdict | Sensors, reverse proxy | Server for verdict mode | Disk for 30 days |
+|---|---|---|---|---|---|
+| 20 req/s | 1.7 million | 1 | 1 | 1 vCPU, 1 GB RAM | 5 GB |
+| 100 req/s | 8.6 million | 1 | 1 | 2 vCPU, 2 GB RAM | 10 GB |
+| 300 req/s | 26 million | 1 | 2 | 2 vCPU, 2 GB RAM | 20 GB |
+| 1,000 req/s | 86 million | 3 | 5 | 4 vCPU, 4 GB RAM | 50 GB |
+
+The server also runs the console. Give each sensor up to 1 GB of RAM: it holds the recent requests of up to 50,000 visitors, the
+counters of the day and the last hour for the campaign checks. Only requests that match a rule are written to disk, about
+1 KB each; the disk column assumes 1% of all requests.
+
+* **Count requests, not megabits.** The request rate decides; in verdict mode the pages do not pass through the sensor at all.
+* **Leave out static files.** In verdict mode, do not ask for images, scripts and style sheets (`auth_request off;` in their nginx
+  `location`). On many sites that halves the load.
+* **Several sensors:** send each visitor to the same one (nginx: `hash` on the client address with `consistent`), or share the scores through
+  `AGENTMIRAGE_REDIS_URL`. Each sensor has its own database, and a console shows one database; bring them together in your SIEM.
+* **Not a shield against floods.** An address that sends thousands of requests in ten minutes costs several times the processor time
+  per request (3 ms in a test with four such addresses). Keep the rate limit of your load balancer or WAF in front.
+* Every 30 seconds the campaign checks hold the sensor up for a moment: about 0.3 s at 300 req/s, 0.8 s at 800 req/s per sensor.
+* **Logs:** `agentmirage replay` reads about 4,000 lines per second, so a million lines take about four minutes.
+
+Hardware differs, so measure yours: `python tools/bench.py`, or `python tools/bench.py --rate 300` for the answer times at your own load.
 
 ## Shared addresses
 

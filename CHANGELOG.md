@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.1 (2026-12-22)
+
+- **Faster.** The class of a User-Agent is remembered instead of worked out several times per request. In the load test the sensor takes
+  about 45% more requests as a reverse proxy and 75% more in verdict mode; `agentmirage replay` is about twice as fast.
+- **Less memory on busy sites.** The requests of visitors who went quiet are dropped after ten minutes. Before, 50,000 visitors with
+  30 requests each could hold about 600 MB. Scores and blocks are kept as before.
+- New `tools/bench.py` measures how many requests per second a machine takes, and the README has a sizing table.
+
 ## 0.6.0 (2026-12-22)
 
 - **Users.** The console can ask for a user name and password: local accounts, LDAP (Active Directory, OpenLDAP) and TACACS+. It stays

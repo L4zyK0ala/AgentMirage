@@ -464,6 +464,15 @@ class Sensor:
             if len(rows) < refusal.MAX_OPEN:
                 self.open_refusals, self.loaded_refusals = rows, loaded
 
+    def forget_idle(self, now: float | None = None) -> None:
+        """Drop the requests of clients that went quiet: no rule looks further back than ``max_window``, and the client's next
+        request, which would drop them too, may never come. Points and blocks stay."""
+        now = time.time() if now is None else now
+        cutoff = now - max((s.rules.max_window for s in self.cfg.sites if s.rules), default=0)
+        for st in self.states.values():
+            if st.events and st.events[-1].t < cutoff:
+                st.events.clear()
+
     def find_campaigns(self, now: float | None = None) -> None:
         """Called with the counters, every FLUSH_EVERY seconds."""
         now = time.time() if now is None else now
@@ -1025,6 +1034,7 @@ async def _counter(app: web.Application) -> None:
         await asyncio.sleep(FLUSH_EVERY)
         sensor.flush_refused()
         sensor.find_campaigns()
+        sensor.forget_idle()
         sensor.write_blocklist()
 
 
