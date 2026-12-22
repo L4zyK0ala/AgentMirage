@@ -5,7 +5,7 @@ part with a way out (notifications, crawler ranges, the feed watcher) and the on
 bound to a LAN address. It opens the database read-only and writes files next to it:
 ``crawlers.json``, the verified crawler addresses the proxy reads (bots.py),
 ``settings.json`` (console changes), ``feeds.json`` (feed proposals, feeds.py), ``channels.json`` and ``alerts.json``
-(notifications, alerts.py) and ``days.json`` (one line of figures per day for the management report, report.py).
+(notifications, alerts.py), ``accounts.json`` and ``access.sqlite3`` (sign-in and access log, gate.py) and ``days.json`` (one line of figures per day for the management report, report.py).
 """
 
 from __future__ import annotations
@@ -22,6 +22,7 @@ import os
 import re
 import hmac
 import secrets
+import ssl
 import time
 from pathlib import Path
 from typing import Any, Callable
@@ -29,7 +30,7 @@ from urllib.parse import urlencode
 
 from aiohttp import web
 
-from . import alerts, alerts_page, blocklist, bots, campaign_page, campaigns, catalog, community, env, feeds, game_page, kb_page, metrics, notify, pace, pages, refusal, report, settings, store, syslog_out, webhook
+from . import access, alerts, alerts_page, blocklist, bots, campaign_page, campaigns, catalog, community, env, feeds, game_page, gate, kb_page, metrics, notify, pace, pages, refusal, report, settings, store, syslog_out, users_page, webhook
 from . import local_tz
 from .engine import Rules
 from .i18n import t
@@ -44,7 +45,7 @@ CRAWLERS = web.AppKey("crawlers", asyncio.Task)
 FEEDS = web.AppKey("feeds", asyncio.Task)
 FEED_RUN = web.AppKey("feed_run", dict)
 HOSTS = web.AppKey("hosts", set)
-ADMIN_TOKEN = web.AppKey("admin_token", str)
+GATE = web.AppKey("gate", gate.Gate)
 PAGE_HEADERS = {
     "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; "
                                "form-action 'self'; frame-ancestors 'none'",
@@ -192,7 +193,9 @@ def make_app(db_path: str, mode: str, config_path: str | None = None, background
     engine_rules = Rules(compiled)
     policy = bots.Policy.load()
     app[HOSTS] = {h.strip().lower() for h in env("CONSOLE_HOSTS", "").split(",") if h.strip()}
-    app[ADMIN_TOKEN] = env("ADMIN_TOKEN") or ""
+    admin_token = env("ADMIN_TOKEN") or ""
+    door = app[GATE] = gate.Gate(data_dir, admin_token, lambda: syslog_out.SyslogConfig.from_dict(state()[2]["syslog"]),
+                                 lambda request: _auth_ok(request, admin_token), same_origin, PAGE_HEADERS)
 
     def hours_of(request: web.Request) -> int:
         try:
@@ -214,9 +217,9 @@ def make_app(db_path: str, mode: str, config_path: str | None = None, background
 
     def ctx_for(request: web.Request, eff: dict[str, Any]) -> pages.Ctx:
         last = db_read(lambda db: db.execute("SELECT MAX(ts) AS t FROM events").fetchone()["t"])
-        query = {k: v for k, v in request.query.items() if k != "msg"}
+        query = {k: v for k, v in request.query.items() if k not in ("msg", "auto")}
         return pages.Ctx(path=request.path, query=query, token=token, mode=eff["mode"], now=time.time(),
-                         hours=hours_of(request), flash=request.query.get("msg", "")[:300], sensor_last=last)
+                         hours=hours_of(request), flash=request.query.get("msg", "")[:300], sensor_last=last, who=request.get(gate.WHO))
 
     def html(text: str) -> web.Response:
         return web.Response(text=text, content_type="text/html", headers=PAGE_HEADERS)
@@ -486,14 +489,21 @@ def make_app(db_path: str, mode: str, config_path: str | None = None, background
             back = "/"
         if not same_origin(request) or not secrets.compare_digest(str(form.get("token", "")), token):
             raise web.HTTPForbidden(text="This change did not come from the console page. Reload it and try again.\n")
+        user, ip = request.get(gate.WHO), request.remote or "?"
+        who = f"{user.name} ({ip})" if user else ip
+        if str(form.get("do", "")) in ("directory_test", "access_test", "session_end"):
+            raise await door.action(request, str(form["do"]), form, state()[1], back)
         if str(form.get("do", "")) in ("channel_test", "report_now"):      # these wait for another server, so not under the lock
             _, st, eff = state()
-            msg = await alert_action(str(form["do"]), form, st, eff, request.remote or "?")
+            msg = await alert_action(str(form["do"]), form, st, eff, who)
             raise web.HTTPSeeOther(back + ("&" if "?" in back else "?") + urlencode({"msg": msg}))
         async with settings_lock:
             config, st, eff = state()
-            who = request.remote or "?"
             do = str(form.get("do", ""))
+            if do in gate.OWN_ACTIONS:
+                r = await door.action(request, do, form, st, back)
+                st.save(settings_path)
+                raise r
             if do == "feed_run":
                 started = not app[FEED_RUN]["running"]
                 if started:
@@ -536,6 +546,35 @@ def make_app(db_path: str, mode: str, config_path: str | None = None, background
                     asyncio.get_running_loop().run_in_executor(None, lambda: webhook.post_once(wcfg, ev_name, body))
         sep = "&" if "?" in back else "?"
         raise web.HTTPSeeOther(back + sep + urlencode({"msg": msg}))
+
+    async def users_view(request: web.Request) -> web.Response:
+        ctx, d = ctx_for(request, state()[2]), door.store.load()
+        return html(users_page.users_page(ctx, d, door.sessions.list(d, ctx.now), door.tested.get(ctx.who.name if ctx.who else ""), door._plain(request)))
+
+    def access_rows(request: web.Request, limit: int, offset: int = 0) -> tuple[list[dict[str, Any]], int]:
+        q = request.query
+        return door.log.find(time.time() - hours_of(request) * 3600, user=q.get("user", "")[:80], kind=q.get("kind", "")[:20], q=q.get("q", "")[:120],
+                             failed=q.get("ok") == "0", limit=limit, offset=offset)
+
+    async def access_view(request: web.Request) -> web.Response:
+        eff = state()[2]
+        ctx, target = ctx_for(request, eff), syslog_out.SyslogConfig.from_dict(eff["syslog"])
+        try:
+            page = min(max(1, int(request.query.get("page", "1"))), 10**6)
+        except ValueError:
+            page = 1
+        rows, total = access_rows(request, 100, (page - 1) * 100)
+        return html(users_page.access_page(ctx, rows, total, page, 100, door.log.users(ctx.now - ctx.hours * 3600), door.store.load(),
+                                           f"{target.host}:{target.port}" if target.enabled else ""))
+
+    async def access_export(request: web.Request) -> web.Response:
+        rows, fmt = access_rows(request, 50_000)[0], request.match_info["fmt"]
+        body = access.as_jsonl(rows) if fmt == "jsonl" else access.as_csv(rows)
+        return web.Response(text=body, content_type="application/x-ndjson" if fmt == "jsonl" else "text/csv",
+                            headers={"Content-Disposition": f'attachment; filename="agentmirage-access.{fmt}"', "Cache-Control": "no-store"})
+
+    async def account_view(request: web.Request) -> web.Response:
+        return await door.account_view(request, ctx_for(request, state()[2]))
 
     async def api(request: web.Request) -> web.Response:
         return web.json_response(db_read(lambda db: summary(db, hours_of(request))), headers={"Cache-Control": "no-store"})
@@ -600,6 +639,11 @@ def make_app(db_path: str, mode: str, config_path: str | None = None, background
     async def healthz(_: web.Request) -> web.Response:
         return web.Response(text="ok\n")
 
+    async def close_log(_: web.Application) -> None:
+        door.log.close()
+        door.sender.close()
+    app.on_cleanup.append(close_log)
+
     async def on_startup(app: web.Application) -> None:
         def now_state() -> tuple[str, settings.Settings]:
             _, st, eff = state()
@@ -620,9 +664,14 @@ def make_app(db_path: str, mode: str, config_path: str | None = None, background
     for path, handler in (("/", overview), ("/events", events), ("/clients", clients), ("/client", client),
                           ("/campaigns", campaigns_view), ("/visitors", visitors),
                           ("/rules", rules_view), ("/bots", bots_view), ("/proposals", proposals_view),
-                          ("/game", game_view), ("/kb", kb_view), ("/report", report_view), ("/notifications", notifications_view), ("/settings", settings_view)):
+                          ("/game", game_view), ("/kb", kb_view), ("/report", report_view), ("/notifications", notifications_view), ("/settings", settings_view),
+                          ("/users", users_view), ("/access-log", access_view), ("/login", door.login_view), ("/account", account_view)):
         app.router.add_get(path, handler)
     app.router.add_post("/action", action)
+    app.router.add_post("/login", door.login_post)
+    app.router.add_post("/logout", door.logout)
+    app.router.add_post("/account", door.account_post)
+    app.router.add_get("/access-log/export.{fmt:csv|jsonl}", access_export)
     app.router.add_get("/events/export.{fmt}", events_export)
     app.router.add_get("/report/{how:print|download}", report_file)
     app.router.add_get("/api/summary", api)
@@ -661,13 +710,7 @@ def _auth_ok(request: web.Request, expected: str) -> bool:
 async def _guard(request: web.Request, handler):
     if request.path != "/healthz" and not host_ok(request.host or "", request.app[HOSTS]):
         return web.Response(status=421, text="Unknown host for this console.\n")
-    admin_token = request.app[ADMIN_TOKEN]
-    if (admin_token and request.path != "/healthz" and not request.path.startswith("/feed/")
-            and request.path != "/metrics"):
-        if not _auth_ok(request, admin_token):
-            return web.Response(status=401, text="Authentication required.\n",
-                                headers={"WWW-Authenticate": 'Basic realm="AgentMirage"', "Cache-Control": "no-store"})
-    return await handler(request)
+    return await request.app[GATE].guard(request, handler)
 
 
 def apply_action(do: str, form, st: settings.Settings, eff: dict[str, Any], config: dict[str, Any], who: str,
@@ -887,4 +930,9 @@ def main(db_path: str, host: str, port: int, mode: str, config_path: str | None 
         if os.path.exists(db_path):
             break
         time.sleep(1)
-    web.run_app(make_app(db_path, mode, config_path), host=host, port=port, access_log=None)
+    cert, key = env("TLS_CERT"), env("TLS_KEY")
+    tls = None
+    if cert:
+        tls = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
+        tls.load_cert_chain(cert, key or None)
+    web.run_app(make_app(db_path, mode, config_path), host=host, port=port, access_log=None, ssl_context=tls)

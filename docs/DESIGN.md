@@ -167,6 +167,28 @@ no log line, error or page names them. The proxy never reads `channels.json`.
 period is compared with the one before only when every day of that one has records. Addresses are counted once per day, because
 the records cannot tell whether two days saw the same one.
 
+## Sign-in, permission groups and the access log
+
+`agentmirage/gate.py` is a middleware of the console and sees every request first. It is closed by default: a path without a page in
+`PAGE_OF` and an action without a page in `accounts.ACTIONS` are refused for everybody but administrators, and tests check
+that every route and every form has one. Hiding a button is a courtesy; the refusal happens in the gate.
+
+`accounts.json` that cannot be read, or that disappears while the console runs, locks the console instead of opening it. Sessions are in memory, so
+a restart signs everybody out; rights are read from the file for each request, so a change of group applies at once. Rights of directory
+users come from the groups they had at sign-in, at most twelve hours ago. The last active local administrator cannot be removed.
+
+Failed sign-ins are counted per address and name (5), per name (30) and per address (50) in 15 minutes. The second limit lets
+somebody who reaches the console keep a name locked; `agentmirage users` on the server and another account are the ways around it.
+A name that exists locally is never sent to a directory. A stored directory secret is dropped when the server name changes, so nobody can point
+it at a server of their own.
+
+LDAP (`agentmirage/directory.py`) uses the `ldap3` library for the protocol and Python's own TLS check for the certificate: ldap3's does
+not know IP addresses in certificates. The TACACS+ client covers what a login needs of RFC 8907: PAP authentication and one
+authorisation request for `service=shell`.
+
+`access.sqlite3` is apart from the main database because only the proxy writes that one. Of a form only the fields in `access.SAFE` are
+logged. Syslog delivery is best effort, as for events; the file is the complete record.
+
 ## Known limits and roadmap
 
 * Per-IP state lives in one process unless `AGENTMIRAGE_REDIS_URL` is set. Redis is read once per

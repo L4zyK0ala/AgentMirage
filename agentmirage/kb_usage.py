@@ -336,6 +336,68 @@ def _views() -> dict[str, dict[str, Any]]:
                    "Modu İzleme yapın; buradan ya da her sayfanın üstündeki düğmeden. 15 saniye içinde uygulanır.")),
             ],
         },
+        "users": {
+            "lead": t("Who may sign in to this console, and what each of them sees and changes. Until you create the first administrator there is no sign-in.",
+                      "Bu konsola kimlerin girebileceği, neyi görüp neyi değiştirebileceği. İlk yöneticiyi oluşturana kadar giriş sorulmaz."),
+            "views": [
+                (t("Users", "Kullanıcılar"), ["1:12", "2:12", "3:12"], [
+                    (t("Switch sign-in on", "Girişi aç"), t("Shown only while the console has no sign-in.", "Yalnız konsolda giriş yokken görünür."),
+                     t("Create your own account here. You are signed in at once.", "Kendi hesabınızı burada oluşturun; hemen giriş yapmış olursunuz.")),
+                    (t("People", "Kişiler"), t("Local accounts, and everybody from LDAP or TACACS+ who has signed in once.", "Yerel hesaplar ve LDAP ya da TACACS+ ile en az bir kez girmiş herkes."),
+                     t("“Off” ends a person's sessions at once, also for directory users.", "“Kapalı” kişinin oturumlarını hemen bitirir; dizin kullanıcılarında da geçerlidir.")),
+                    (t("Open sessions", "Açık oturumlar"), t("Who is signed in now, from which address.", "Şu anda kimin hangi adresten oturum açtığı."),
+                     t("End a session you do not recognise, then change that password.", "Tanımadığınız oturumu kapatın, ardından o parolayı değiştirin.")),
+                ]),
+                (t("Permission groups", "Yetki grupları"), ["1:12"], [
+                    (t("Groups and rights", "Gruplar ve yetkiler"), t("For every page: hidden, view or manage. A hidden page is missing from the menu and refused by address too.",
+                                                                     "Her sekme için gizli, görür ya da yönetir. Gizli sekme menüde görünmez, adresi yazılsa da açılmaz."),
+                     t("Someone in several groups has the highest right of each. Name the LDAP groups or TACACS+ attributes that belong to the group.",
+                       "Birden çok gruptaki kişi her sekmede en yüksek yetkiyi alır. Gruba girecek LDAP gruplarını ya da TACACS+ özniteliklerini buraya yazın.")),
+                ]),
+                (t("LDAP and TACACS+", "LDAP ve TACACS+"), ["1:12", "2:12"], [
+                    (t("Connection", "Bağlantı"), t("Servers, encryption and the service account or shared secret.", "Sunucular, şifreleme ve servis hesabı ya da ortak anahtar."),
+                     t("Several servers are tried in the order written.", "Birden çok sunucu yazıldığı sırayla denenir.")),
+                    (t("Try a sign-in", "Girişi dene"), t("What the directory answers for one person, and which permission group follows from it.",
+                                                         "Dizinin bir kişi için ne döndürdüğü ve bundan hangi yetki grubunun çıktığı."),
+                     t("Copy the group names or attributes from here into the permission group.", "Grup adlarını ya da öznitelikleri buradan kopyalayıp yetki grubuna yazın.")),
+                ]),
+                (t("Sign-in rules", "Giriş kuralları"), ["1:6 2:6"], [
+                    (t("Sessions and passwords", "Oturum ve parola"), t("When an idle session ends, and the fixed rules.", "Boştaki oturumun ne zaman kapanacağı ve sabit kurallar."),
+                     t("Shorter for shared computers.", "Ortak bilgisayarlarda kısa tutun.")),
+                    (t("Switch off", "Kapat"), t("Removes the sign-in from the console.", "Konsoldan girişi kaldırır."),
+                     t("Only where nobody else reaches the address.", "Yalnız adrese başka kimse ulaşamıyorsa kullanın.")),
+                ]),
+            ],
+            "jobs": [
+                (t("Let the security team in through Active Directory", "Güvenlik ekibini Active Directory ile alın"),
+                 t("Fill in LDAP and save. Try a sign-in, copy the DN of the team's group, and paste it into the permission group.",
+                   "LDAP bölümünü doldurup kaydedin. Girişi deneyin, ekibin grubunun DN'ini kopyalayıp yetki grubuna yapıştırın.")),
+                (t("Show managers only the report", "Yöneticilere yalnız raporu gösterin"),
+                 t("Put them in the group “Report readers”, or make a group that views only the management report.",
+                   "Onları “Rapor okuyanlar” grubuna alın ya da yalnız yönetici raporunu gören bir grup oluşturun.")),
+                (t("Nobody can get in any more", "Artık kimse giremiyor"),
+                 t("On the server: agentmirage users passwd NAME sets a new password; agentmirage users login-off removes the sign-in.",
+                   "Sunucuda: agentmirage users passwd AD yeni parola belirler; agentmirage users login-off girişi kaldırır.")),
+            ],
+        },
+        "access": {
+            "lead": t("What people did in this console: sign-ins, opened pages, downloads, changes, and what was refused. Attacks on your sites are under Events.",
+                      "Kişilerin bu konsolda yaptıkları: girişler, açılan sayfalar, indirmeler, değişiklikler ve reddedilenler. Sitelerinize yapılan saldırılar Olaylar sayfasındadır."),
+            "views": [("", ["1:12", "2:12"], [
+                (t("Entries", "Kayıtlar"), t("Time, user, address, what was done and whether it worked. The same page opened again within ten minutes is one entry.",
+                                            "Zaman, kullanıcı, adres, yapılan iş ve sonucu. On dakika içinde yeniden açılan aynı sayfa tek kayıttır."),
+                 t("Filter by user, kind or “refused only”; CSV and JSONL download what you filtered.", "Kullanıcıya, türe ya da “yalnız reddedilen”e göre süzün; CSV ve JSONL süzdüğünüz kayıtları indirir.")),
+                (t("SIEM and storage", "SIEM ve saklama"), t("Whether entries also go to the SIEM, and how long they stay here.", "Kayıtların SIEM'e de gidip gitmeyeceği ve burada ne kadar kalacağı."),
+                 t("The target and the format are those of the Settings page.", "Hedef ve biçim Ayarlar sayfasındakilerdir.")),
+            ])],
+            "jobs": [
+                (t("Who changed this setting?", "Bu ayarı kim değiştirdi?"),
+                 t("Choose “Change” and search for the page or address.", "“Değişiklik” türünü seçip sayfayı ya da adresi arayın.")),
+                (t("Is someone guessing passwords?", "Biri parola mı deniyor?"),
+                 t("Choose “Sign-in” and “refused only”. After five tries the name waits 15 minutes at that address.",
+                   "“Giriş” türünü ve “yalnız reddedilen”i seçin. Beş denemeden sonra o ad, o adresten 15 dakika deneme yapamaz.")),
+            ],
+        },
     }
 
 
@@ -388,6 +450,8 @@ def _first(link) -> str:
         "report": t("What do I show my managers?", "Yöneticilerime ne göstereceğim?"),
         "notifications": t("How does my team hear about an attack?", "Ekibim bir saldırıdan nasıl haberdar olur?"),
         "settings": t("Where do I change the mode, the SIEM or the allow list?", "Modu, SIEM'i ya da izin listesini nereden değiştiririm?"),
+        "users": t("Who may use this console, and for what?", "Bu konsolu kim, ne için kullanabilir?"),
+        "access": t("Who did what in this console?", "Bu konsolda kim ne yaptı?"),
     }
     names = {key: label for key, _, label in nav()}
     tabs = "".join(

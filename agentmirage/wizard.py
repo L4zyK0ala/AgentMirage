@@ -372,6 +372,7 @@ def _build_docker(ans: dict[str, Any], out: Path, repo: Path) -> dict[Path, str]
         "environment": {"AGENTMIRAGE_MODE": "${AGENTMIRAGE_MODE:-observe}", "AGENTMIRAGE_LANG": ans.get("lang", "en"),
                         "TELEGRAM_BOT_TOKEN": "${TELEGRAM_BOT_TOKEN:-}", "TELEGRAM_CHAT_ID": "${TELEGRAM_CHAT_ID:-}",
                         "AGENTMIRAGE_SMTP_PASSWORD": "${AGENTMIRAGE_SMTP_PASSWORD:-}",
+                        "AGENTMIRAGE_LDAP_PASSWORD": "${AGENTMIRAGE_LDAP_PASSWORD:-}", "AGENTMIRAGE_TACACS_SECRET": "${AGENTMIRAGE_TACACS_SECRET:-}",
                         "AGENTMIRAGE_CONSOLE_URL": f"http://{ans.get('admin_bind', '127.0.0.1:8140')}"},
         "volumes": ["agentmiragedata:/data", "./agentmirage.yaml:/etc/agentmirage/agentmirage.yaml:ro"],
         "tmpfs": ["/tmp"],
@@ -399,6 +400,8 @@ def _build_docker(ans: dict[str, Any], out: Path, repo: Path) -> dict[Path, str]
         "TELEGRAM_BOT_TOKEN=\nTELEGRAM_CHAT_ID=\n"
         "# Password of the mail server for notifications; everything else about them is set on the console's Notifications page.\n"
         "AGENTMIRAGE_SMTP_PASSWORD=\n"
+        "# For signing in to the console with LDAP or TACACS+ (console, Users page); you can also enter them there.\n"
+        "AGENTMIRAGE_LDAP_PASSWORD=\nAGENTMIRAGE_TACACS_SECRET=\n"
     )
     files = {out / "agentmirage.yaml": agentmirage_yaml, out / "docker-compose.yml": compose_text, out / ".env": env_text,
              out / "NEXT-STEPS.md": _steps_docker(ans)}

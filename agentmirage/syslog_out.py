@@ -205,6 +205,28 @@ def format_message(ev: dict[str, Any], res: dict[str, Any], cfg: SyslogConfig, h
     return f"<{pri}>1 {iso} {host} agentmirage - - - {cef}".encode("utf-8")
 
 
+def format_audit(rec: dict[str, Any], cfg: SyslogConfig, hostname: str | None = None) -> bytes:
+    """One entry of the console's access log (access.py) in the configured format. Refused ones are warnings."""
+    ok, kind, what = bool(rec.get("ok")), str(rec.get("kind") or ""), str(rec.get("what") or "")
+    pri = cfg.facility * 8 + (6 if ok else 4)
+    iso = dt.datetime.fromtimestamp(float(rec.get("ts") or time.time()), dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+    host = _one_line(hostname or socket.gethostname() or "agentmirage", 64).replace(" ", "_")
+    outcome = "success" if ok else "failure"
+    user, source, ip, detail = (str(rec.get(k) or "") for k in ("user", "source", "ip", "detail"))
+    if cfg.fmt == "json":
+        payload = json.dumps({"app": "agentmirage", "version": __version__, "type": "console", "ts": iso, "user": _one_line(user, 80), "auth": source, "ip": ip, "event": kind,
+                              "what": _one_line(what, 120), "detail": _one_line(detail), "outcome": outcome}, ensure_ascii=False, separators=(",", ":"))
+        return f"<{pri}>1 {iso} {host} agentmirage - console - {payload}".encode()
+    if cfg.fmt == "rfc5424":
+        pairs = (("user", user), ("auth", source), ("ip", ip), ("event", kind), ("what", what), ("detail", detail), ("outcome", outcome))
+        sd = "[agentmirageConsole@55555 " + " ".join(f'{k}="{_sd_val(v)}"' for k, v in pairs if v) + "]"
+        return f"<{pri}>1 {iso} {host} agentmirage - console.{kind} {sd} {kind} {_one_line(what, 120)} user={_one_line(user, 80) or '-'} {outcome}".encode()
+    ext = [f"src={_cef_ext(ip, 64)}", f"suser={_cef_ext(user, 80)}", f"act={_cef_ext(what, 120)}", f"outcome={outcome}", f"cs1={_cef_ext(source, 16)}", "cs1Label=SignInSource",
+           f"msg={_cef_ext(detail)}"]
+    cef = f"CEF:0|AgentMirage|AgentMirage Console|{_cef_hdr(__version__)}|console.{_cef_hdr(kind)}|Console {_cef_hdr(kind)}|{3 if ok else 6}|{' '.join(ext)}"
+    return f"<{pri}>1 {iso} {host} agentmirage - console - {cef}".encode()
+
+
 class SyslogSender:
     """Best-effort UDP/TCP syslog emitter that never blocks the proxy.
 
@@ -328,6 +350,20 @@ class SyslogSender:
             except Exception as exc:  # noqa: BLE001
                 self._warn(exc)
                 return False
+            self._ensure_thread()
+        try:
+            self._q.put_nowait((cfg, payload))
+            return True
+        except queue.Full:
+            return False
+
+    def emit_audit(self, rec: dict[str, Any]) -> bool:
+        """Queue one entry of the console's access log; ``min_level`` is about attacks and does not count here."""
+        with self._lock:
+            cfg = self.cfg
+            if not cfg.enabled or time.time() < self._down_until:
+                return False
+            payload = format_audit(rec, cfg, self.hostname)
             self._ensure_thread()
         try:
             self._q.put_nowait((cfg, payload))

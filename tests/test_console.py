@@ -529,7 +529,7 @@ class LogSearchAndSyslogSettings(Console):
                     self.assertTrue('class="flow wide"' in page or '<ol class="road">' in page, page_id)
         # the usage chapter: every console page has a guide, is linked to it, and the sections it names exist on that page
         from agentmirage import kb_usage, pages
-        source = "".join((Path(pages.__file__).parent / f).read_text(encoding="utf-8") for f in ("pages.py", "campaign_page.py", "game_page.py", "alerts_page.py", "report.py"))
+        source = "".join((Path(pages.__file__).parent / f).read_text(encoding="utf-8") for f in ("pages.py", "campaign_page.py", "game_page.py", "alerts_page.py", "report.py", "users_page.py"))
         not_headings = {"Last hour", "Figures at the top", "Search", "Filters", "Quick filters", "CSV and JSONL"}
         both = {}
         for lg in ("en", "tr"):

@@ -35,6 +35,7 @@ from .console import (
     sev_chip,
 )
 from . import store, tz_label
+from .accounts import Who
 from .i18n import lang, t
 from .theme import CSS, LOGO
 
@@ -55,6 +56,14 @@ class Ctx:
     hours: int = 24
     flash: str = ""
     sensor_last: float | None = None
+    who: Who | None = None          # the signed-in user; None while the console has no sign-in
+
+    def may(self, do: str) -> bool:
+        """Whether the user may make this change."""
+        return self.who is None or self.who.may(do)
+
+    def sees(self, page: str) -> bool:
+        return self.who is None or self.who.sees(page)
 
     def here(self, **change: Any) -> str:
         q = {k: v for k, v in {**self.query, **{k: str(v) for k, v in change.items()}}.items() if v not in ("", None)}
@@ -67,12 +76,22 @@ def link_ip(ip: str) -> str:
 
 def form(ctx: Ctx, do: str, label: str, *, fields: dict[str, Any] | None = None, cls: str = "btn",
          title: str = "", extra: str = "") -> str:
-    """One action button (a POST form). ``extra`` is inner HTML placed before the button (inputs, selects)."""
+    """One action button (a POST form), or nothing for a user who may not do it. ``extra`` is inner HTML placed before
+    the button (inputs, selects)."""
+    if not ctx.may(do):
+        return ""
     hidden = {"do": do, "token": ctx.token, "back": ctx.here(), **(fields or {})}
     inputs = "".join(f'<input type="hidden" name="{_e(k)}" value="{_e(v)}">' for k, v in hidden.items())
     tip = f' title="{_e(title)}"' if title else ""
     return (f'<form method="post" action="/action" class="act">{inputs}{extra}'
             f'<button class="{cls}" type="submit"{tip}>{_e(label)}</button></form>')
+
+
+def guarded(ctx: Ctx, do: str, inner: str) -> str:
+    """A larger form as it is, or greyed out for a user who may only look."""
+    if ctx.may(do):
+        return inner
+    return f'<fieldset class="locked" disabled title="{_e(t("Your permission group may only look at this.", "Yetki grubunuz bunu yalnız görüntüleyebilir."))}">{inner}</fieldset>'
 
 
 def choice(ctx: Ctx, do: str, current: str, fields: dict[str, Any], options: list[tuple[str, str]]) -> str:
@@ -106,6 +125,8 @@ ICONS = {
     "proposals": '<path d="M12 3v3M5.6 5.6l2.1 2.1M3 12h3M18.4 5.6l-2.1 2.1M21 12h-3"/><path d="M9 18h6M10 21h4"/><path d="M12 8a5 5 0 0 0-3 9h6a5 5 0 0 0-3-9z"/>',
     "game": '<path d="M4 4h6v6H4zM10 10h6v6h-6zM4 16h6v4H4zM16 4h4v6h-4z"/>',
     "kb": '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/><path d="M9 7h7M9 11h7M9 15h4"/>',
+    "users": '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 3-5.5 6.5-5.5s6.5 1.9 6.5 5.5"/><path d="M16 4.8a3.5 3.5 0 0 1 0 6.4M18 14.9c2.1.7 3.5 2.4 3.5 5.1"/>',
+    "access": '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/>',
     "settings": '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
 }
 
@@ -130,12 +151,36 @@ def nav_groups() -> list[tuple[str, list[tuple[str, str, str]]]]:
             ("kb", "/kb", t("Knowledge base", "Bilgi bankası")),
             ("notifications", "/notifications", t("Notifications", "Bildirimler")),
             ("settings", "/settings", t("Settings & SIEM", "Ayarlar ve SIEM")),
+            ("users", "/users", t("Users", "Kullanıcı yönetimi")),
+            ("access", "/access-log", t("Access log", "Erişim günlüğü")),
         ]),
     ]
 
 
 def nav() -> list[tuple[str, str, str]]:
     return [item for _, items in nav_groups() for item in items]
+
+
+def _unlink(ctx: Ctx, body: str) -> str:
+    """Without the links to pages the user's groups hide: text stays text, a button goes."""
+    paths = {"/client": "clients", **{href: key for key, href, _ in nav()}}
+
+    def one(m: re.Match[str]) -> str:
+        page = paths.get(m[2])
+        if page is None or ctx.sees(page):
+            return m[0]
+        rest = m[1] + m[4]
+        return f'<a{rest}{" hidden" if "btn" in rest else ""}>'
+    return re.sub(r'<a([^>]*?) href="(/[a-z-]*)([^"]*)"([^>]*)>', one, body)
+
+
+def _account(ctx: Ctx) -> str:
+    """Who is signed in, with the way to the own account and out."""
+    if ctx.who is None or ctx.who.source == "token":
+        return ""
+    return (f'<details class="mode"><summary>{_e(ctx.who.name)}</summary><div class="drop"><p>{_e(ctx.who.full or ctx.who.name)}</p><div class="rowact">'
+            f'<a class="btn" href="/account">{t("Your account", "Hesabınız")}</a>'
+            f'<form method="post" action="/logout"><button class="btn" type="submit">{t("Sign out", "Çıkış yap")}</button></form></div></div></details>')
 
 
 def shell(ctx: Ctx, active: str, title: str, subtitle: str, body: str, *, ranges_on: bool = True,
@@ -145,7 +190,9 @@ def shell(ctx: Ctx, active: str, title: str, subtitle: str, body: str, *, ranges
         links = "".join(
             f'<a href="{href}"{" aria-current=page" if key == active else ""}>'
             f'<svg viewBox="0 0 24 24" aria-hidden="true">{ICONS[key]}</svg>{_e(label)}</a>'
-            for key, href, label in items)
+            for key, href, label in items if ctx.sees(key))
+        if not links:
+            continue
         groups_html.append(f'<div class="nav-grp"><div class="nav-lbl">{_e(grp_label)}</div>{links}</div>')
     nav_html = "".join(groups_html)
     tabs = ""
@@ -161,8 +208,12 @@ def shell(ctx: Ctx, active: str, title: str, subtitle: str, body: str, *, ranges
     fresh = ctx.sensor_last and ctx.now - ctx.sensor_last < 3600
     sensor = (f'<span class="dot" style="--c:var({"--sev-good" if fresh else "--sev-low"})"></span>'
               f'{t("Last event", "Son olay")}: {_e(_ago(ctx.sensor_last, ctx.now))}')
-    guide = "" if active == "kb" else f' · <a href="/kb?guide=use-{active}">{t("Guide", "Rehber")}</a>'
-    meta = f'<meta http-equiv="refresh" content="{int(refresh)}">' if refresh else ""
+    guide = "" if active == "kb" or not ctx.sees("kb") else f' · <a href="/kb?guide=use-{active}">{t("Guide", "Rehber")}</a>'
+    # with sign-in on, a page that reloads itself says so: that is not the user at work, and the session may run out
+    again = f";url={_e(ctx.here(auto=1))}" if ctx.who else ""
+    meta = f'<meta http-equiv="refresh" content="{int(refresh)}{again}">' if refresh else ""
+    if ctx.who and not ctx.who.admin:
+        body = _unlink(ctx, body)
     return f"""<!doctype html><html lang="{lang()}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">{meta}
 <title>{_e(title)} · AgentMirage</title><style>{CSS}</style></head><body><div class="app">
@@ -172,7 +223,7 @@ def shell(ctx: Ctx, active: str, title: str, subtitle: str, body: str, *, ranges
   <div class="foot">{sensor}<br>{t(f"Time ({tz_label()})", f"Saat ({tz_label() if tz_label() != 'UTC+3' else 'TRT'})")}: <span class="num">{_t(ctx.now, '%d.%m %H:%M')}</span></div>
 </aside>
 <main class="main">
-<header class="head"><h1>{_e(title)}<small>{_e(subtitle)}{guide}</small></h1>{mode_box(ctx)}{tabs}</header>
+<header class="head"><h1>{_e(title)}<small>{_e(subtitle)}{guide}</small></h1>{mode_box(ctx)}{_account(ctx)}{tabs}</header>
 {flash}{body}
 <footer><span>{t("Only requests that scored are stored · query strings never · 30-day retention", "Yalnız puan alan istekler kaydedilir · sorgu dizgesi saklanmaz · kayıtlar 30 gün tutulur")}</span>
 <span>{t("Changes apply within 15 s, nothing restarts", "Değişiklikler 15 sn içinde uygulanır, hiçbir şey yeniden başlamaz")}</span></footer>
@@ -679,6 +730,8 @@ def _change(action: str) -> str:
         "community_share": t("MirageNet community feed", "MirageNet topluluk akışı"),
         "syslog": t("Syslog export", "Syslog dışa aktarımı"), "webhook": "Webhook",
         "channel": t("Notification channel", "Bildirim kanalı"), "mail_server": t("Mail server", "Posta sunucusu"),
+        "accounts": t("Users and groups", "Kullanıcı ve gruplar"), "ldap": t("LDAP settings", "LDAP ayarları"),
+        "tacacs": t("TACACS+ settings", "TACACS+ ayarları"), "access_log": t("Access log settings", "Erişim günlüğü ayarları"),
         "report_plan": t("Scheduled report", "Zamanlanmış rapor"),
         "feed_approve": t("Marker approved", "İşaret onaylandı"), "feed_reject": t("Marker rejected", "İşaret reddedildi"),
         "feed_remove": t("Marker removed", "İşaret kaldırıldı"),
@@ -891,7 +944,7 @@ def settings_page(ctx: Ctx, eff: dict[str, Any], blocks: dict[str, float], histo
         + (f"<div class='rowact'>{form(ctx, 'syslog_test', t('Send test event', 'Test olayı gönder'), cls='btn small')}"
            f"{form(ctx, 'syslog', t('Disable', 'Kapat'), fields={'value': 'off'}, cls='btn small danger')}</div>" if sl_on else "")
         + "</div>"
-        + f"<form method='post' action='/action' class='body'>{sl_hidden}<div class='form-grid'>"
+        + guarded(ctx, "syslog", f"<form method='post' action='/action' class='body'>{sl_hidden}<div class='form-grid'>"
         + f"<div class='field'><label>{t('Syslog host / IP', 'Syslog sunucusu / IP')}</label>"
         + f"<input type='text' name='host' value='{_e(sl['host'])}' placeholder='{t('10.0.0.50 or siem.local', '10.0.0.50 ya da siem.local')}'></div>"
         + f"<div class='field'><label>Port</label><input type='number' name='port' min='1' max='65535' value='{_e(sl['port'])}'></div>"
@@ -899,7 +952,7 @@ def settings_page(ctx: Ctx, eff: dict[str, Any], blocks: dict[str, float], histo
         + f"<div class='field'><label>{t('Format', 'Biçim')}</label><select name='fmt'>{fmt_opts}</select></div>"
         + f"<div class='field'><label>{t('Min severity', 'En düşük önem')}</label><select name='min_level'>{lv_opts}</select></div>"
         + f"<div class='field'><button class='btn primary' type='submit'>{t('Save', 'Kaydet')}</button></div>"
-        + "</div></form>"
+        + "</div></form>")
         + "<p class='note'>" + t(
             "Streams every scored event in real time to Splunk, Wazuh, Graylog, QRadar, ELK, or rsyslog. "
             "CEF is recommended for SIEM parsers; JSON works best for Logstash/Vector/Fluent Bit.",
@@ -920,13 +973,13 @@ def settings_page(ctx: Ctx, eff: dict[str, Any], blocks: dict[str, float], histo
         + (f"<div class='rowact'>{form(ctx, 'webhook_test', t('Send test webhook', 'Test webhook gönder'), cls='btn small')}"
            f"{form(ctx, 'webhook', t('Disable', 'Kapat'), fields={'value': 'off'}, cls='btn small danger')}</div>" if wh_on else "")
         + "</div>"
-        + f"<form method='post' action='/action' class='body'>{wh_hidden}<div class='form-grid'>"
+        + guarded(ctx, "webhook", f"<form method='post' action='/action' class='body'>{wh_hidden}<div class='form-grid'>"
         + f"<div class='field wide'><label>{t('Webhook URL', 'Webhook adresi')}</label>"
         + f"<input type='text' name='url' value='{_e(wh['url'])}' placeholder='https://soar.example/hooks/agentmirage'></div>"
         + f"<div class='field'><label>{t('HMAC secret (optional)', 'HMAC anahtarı (isteğe bağlı)')}</label>"
         + f"<input type='text' name='secret' value='' placeholder='{_e(t('kept if left empty', 'boş bırakılırsa korunur') if wh.get('has_secret') else t('signing secret', 'imza anahtarı'))}'></div>"
         + f"<div class='field'><button class='btn primary' type='submit'>{t('Save', 'Kaydet')}</button></div>"
-        + "</div></form>"
+        + "</div></form>")
         + "<p class='note'>" + t(
             "Pushes a signed JSON POST (X-AgentMirage-Signature: sha256=...) immediately on ip.blocked and ip.unblocked "
             "for instant Cloudflare, AWS WAF, firewall API, or SOAR (n8n / Shuffle) automation.",

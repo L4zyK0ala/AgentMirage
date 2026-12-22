@@ -4,6 +4,7 @@
     agentmirage replay LOG...         score existing access logs offline
     agentmirage export FORMAT         rules for ModSecurity/Coraza (OWASP CRS), nginx, HAProxy, other WAFs
     agentmirage serve / admin         the sensor (proxy, and verdict port for forward-auth) and its console
+    agentmirage users                 the console's local accounts, for when nobody can sign in
     agentmirage match / check / compile / digest   development and maintenance
 """
 
@@ -59,6 +60,11 @@ def main(argv: list[str] | None = None) -> int:
     ad.add_argument("--host", default="0.0.0.0")
     ad.add_argument("--port", type=int, default=8140)
     ad.add_argument("--config", default="/etc/agentmirage/agentmirage.yaml", help="sensor config, read for the site list")
+    us = sub.add_parser("users", help="the console's local accounts: list them, set a password, or switch sign-in off")
+    us.add_argument("do", choices=["list", "passwd", "login-off"])
+    us.add_argument("name", nargs="?", default="", help="for passwd; an unknown name becomes a new administrator")
+    us.add_argument("--db", default="/data/agentmirage.sqlite3", help="accounts.json is next to it")
+    sub.add_parser("health", help="exit 0 when the sensor or the console on this machine answers (the container's health check)")
     dg = sub.add_parser("digest", help="print the daily message without sending it")
     dg.add_argument("--db", default="/data/agentmirage.sqlite3")
     dg.add_argument("--today", action="store_true", help="today so far instead of yesterday")
@@ -108,6 +114,25 @@ def main(argv: list[str] | None = None) -> int:
         from .admin import main as admin
         admin(args.db, args.host, args.port, env("MODE", "observe"), args.config)
         return 0
+    if args.cmd == "users":
+        import getpass
+
+        from . import accounts
+        ask = getpass.getpass if sys.stdin.isatty() else lambda _: sys.stdin.readline().rstrip("\n")
+        return accounts.command(args.db, args.do, args.name, ask)
+    if args.cmd == "health":
+        import http.client
+        import ssl
+        import urllib.request
+        own = ssl._create_unverified_context()      # our own certificate, on the loopback address
+        for port in [env("HEALTH_PORT")] if env("HEALTH_PORT") else ["8080", "8140"]:
+            for scheme in ("http", "https"):
+                try:
+                    if urllib.request.urlopen(f"{scheme}://127.0.0.1:{port}/healthz", timeout=2, context=own).status == 200:  # noqa: S310
+                        return 0
+                except (OSError, http.client.HTTPException):
+                    continue
+        return 1
     if args.cmd == "crawlers":
         from . import bots
         policy, path = bots.Policy.load(), Path(args.db).parent / bots.FILE_NAME

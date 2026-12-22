@@ -10,7 +10,7 @@ zincirliyor, kendi istismar kodlarını yazıyor ve makine hızında ilerliyorla
 farkındalık projesi hem de pratik bir sensör: bu araçların kapınızı çalıp çalmadığını gösterir
 ve onları durdurmanın bir yolunu verir.
 
-> Durum: 0.5.0, aktif geliştirme. Birkaç küçük sitenin önünde canlıda çalışıyor. Kural kataloğu
+> Durum: 0.6.0, aktif geliştirme. Birkaç küçük sitenin önünde canlıda çalışıyor. Kural kataloğu
 > sık değişecek.
 
 > **Nasıl yapıldı.** Kodun, kuralların ve belgelerin çoğunu, projenin sahibinin yönlendirmesiyle
@@ -50,6 +50,12 @@ seçtiğini gösterir.
 **Bildirimler.** Saldırılar, veri toplayıcılar ve karar bekleyen bulgular; e-posta, Microsoft Teams, Slack, webhook ya da Telegram ile.
 
 ![Dört kanalı, posta sunucusunu, zamanlanmış raporu ve son gönderimleri gösteren Bildirimler sayfası](docs/img/notifications.png)
+
+**Kullanıcılar ve erişim günlüğü.** Yerel, LDAP ve TACACS+ girişi, sekme bazında yetki grupları ve konsolda kimin ne yaptığının kaydı.
+
+![Yetki grupları: konsolun her sekmesi için gizli, görür ya da yönetir seçimi](docs/img/users.png)
+
+![Girişleri, değişiklikleri ve reddedilen denemeleri gösteren erişim günlüğü, süzgeçler ve SIEM ayarı](docs/img/access-log.png)
 
 **Ayarlar ve SIEM.** Mod, sonsuz API tuzağı, MirageNet topluluk akışı, Prometheus `/metrics`, Syslog/SIEM (CEF/RFC 5424/JSON) ve HMAC imzalı engel bildirimi webhook'u.
 
@@ -257,9 +263,22 @@ Konsoldan, yeniden başlatma gerekmeden şunlar değiştirilebilir:
 
 Değişiklikler veritabanının yanındaki `settings.json` dosyasına yazılır ve proxy bunları 15 saniye içinde uygular. Her değişiklik, zamanı ve geldiği adresle birlikte geçmişte tutulur. Yapılandırma dosyası başlangıç noktası olarak kalır.
 
-Konsolu yalnızca özel bir adrese (ev ağı ya da VPN) bağlayın; paylaşımlı ağlarda `AGENTMIRAGE_ADMIN_TOKEN` tanımlayarak HTTP Basic Auth veya Bearer token zorunlu kılabilirsiniz (`/healthz` hariç). Konsol değişikliği yalnızca kendi sayfasından kabul eder: aynı Origin başlığı ve süreç başına bir form anahtarı gerekir. Host olarak da yalnızca bir IP adresine ya da `localhost`'a cevap verir; alan adıyla ulaşıyorsanız `AGENTMIRAGE_CONSOLE_HOSTS` değişkenine yazın. Saat dilimi varsayılan olarak `UTC+3`'tür ve `AGENTMIRAGE_TZ` (ör. `UTC`, `Europe/Istanbul`) ile değiştirilebilir.
+Konsolu yalnızca özel bir adrese (ev ağı ya da VPN) bağlayın; bu adrese başkaları da ulaşabiliyorsa girişi açın ([Kullanıcılar ve erişim günlüğü](#kullanıcılar-ve-erişim-günlüğü)). Konsol değişikliği yalnızca kendi sayfasından kabul eder: aynı Origin başlığı ve süreç başına bir form anahtarı gerekir. Host olarak da yalnızca bir IP adresine ya da `localhost`'a cevap verir; alan adıyla ulaşıyorsanız `AGENTMIRAGE_CONSOLE_HOSTS` değişkenine yazın. Saat dilimi varsayılan olarak `UTC+3`'tür ve `AGENTMIRAGE_TZ` (ör. `UTC`, `Europe/Istanbul`) ile değiştirilebilir.
 
 Konsolda JavaScript yok, CSP katı ve kaydedilen her değer kaçışlanıyor.
+
+### Kullanıcılar ve erişim günlüğü
+
+Konsol ilk kurulumda giriş sormaz. **Kullanıcı yönetimi** sayfasında ilk yöneticiyi oluşturduğunuz andan itibaren kullanıcı adı ve parola ister.
+
+* **Giriş yöntemleri:** yerel hesaplar, **LDAP** (Active Directory, OpenLDAP, FreeIPA; sertifikası doğrulanan LDAPS ya da STARTTLS, şifresiz bağlantı yok) ve **TACACS+**. Yerel hesaplar her zaman çalışır; dizin sunucusunun yanıt vermediği gün için bir tane bulundurun.
+* **Yetki grupları** her sekmeyi *gizli*, *görür* ya da *yönetir* olarak ayarlar. Gizli sekme menüde görünmez, adresi yazılsa da açılmaz; yalnız gören kişiye çalışan düğme çıkmaz. LDAP grupları ve `priv-lvl=15` gibi TACACS+ öznitelikleri yetki gruplarına eşlenir; hiçbirine uymayan giremez. *Girişi dene* bölümü dizinin ne yanıt verdiğini gösterir.
+* **Erişim günlüğü:** girişler, açılan sayfalar, indirmeler, değişiklikler ve reddedilen denemeler; kullanıcı ve adresiyle, 90 günden iki yıla kadar. Süzebilir, CSV ya da JSONL olarak indirebilir, Ayarlar sayfasındaki syslog hedefi üzerinden SIEM'e gönderebilirsiniz.
+* **Giremiyor musunuz?** Sunucuda `agentmirage users passwd AD` parola belirler (bilinmeyen ad yönetici olarak eklenir), `agentmirage users login-off` girişi kaldırır. Docker'da: `docker compose exec admin python -m agentmirage users passwd AD`.
+
+Parolalar ağdan okunabilir biçimde geçmemeli: `AGENTMIRAGE_TLS_CERT` ve `AGENTMIRAGE_TLS_KEY` ile (konteyner içindeki yollar, konteyner kullanıcısı okuyabilmeli) konsola sertifika verin ya da konsolu HTTPS arkasına alın; ters proxy arkasında günlükte proxy'nin adresi görünür. Kullanıcılar, gruplar ve dizin ayarları veritabanının yanındaki `accounts.json` dosyasındadır; dosyayı yalnız sahibi okuyabilir, parolalar scrypt özeti olarak durur. `AGENTMIRAGE_LDAP_PASSWORD` ve `AGENTMIRAGE_TACACS_SECRET` kullanırsanız bu iki sır dosyaya yazılmaz. TACACS+ parolayı yalnız zayıf bir yöntemle (MD5) korur; yönetim ağında kullanın. SAML, OpenID Connect, RADIUS ve ikinci doğrulama adımı yoktur.
+
+`AGENTMIRAGE_ADMIN_TOKEN` çalışmayı sürdürür: hesap yokken bütün konsolu korur (HTTP Basic Auth ya da Bearer), hesaplar varken betiklerin tam yetkili giriş yoludur. `/healthz`, `/metrics` ve `/feed/` giriş sormaz; son ikisinin kendi token'ı vardır.
 
 ### Bildirimler ve yönetici raporu
 
@@ -279,6 +298,9 @@ Haritadaki ülke sınırları Natural Earth'ten (public domain, `tools/build_wor
   (`syslog:`) üzerinden ya da `AGENTMIRAGE_SYSLOG_HOST`, `AGENTMIRAGE_SYSLOG_PORT`,
   `AGENTMIRAGE_SYSLOG_PROTO`, `AGENTMIRAGE_SYSLOG_FORMAT` ve `AGENTMIRAGE_SYSLOG_MIN_LEVEL` ortam
   değişkenleriyle yapılandırılabilir.
+* **Konsolun kendi erişim günlüğü** isterseniz aynı hedefe gider: yalnız girişler ve değişiklikler ya da
+  hepsi (**Erişim günlüğü → SIEM ve saklama**). CEF kayıtlarında ürün adı `AgentMirage Console`, olay
+  kimlikleri `console.login` gibidir.
 * **Engellenen IP listeleri:** konsol, tüm sitelerde engellenen adresleri `/feed/blocked.txt` (ayrı
   IPv4/IPv6 için `/feed/blocked-v4.txt`, `/feed/blocked-v6.txt`, `?category=` filtresi ve
   `ETag`/`304` desteğiyle) FortiGate, Palo Alto EDL, pfSense/OPNsense, `nftables` ve HAProxy için;

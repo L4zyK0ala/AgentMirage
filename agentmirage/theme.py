@@ -239,6 +239,26 @@ a.tag:hover{color:var(--text);background:#282b30}
 .tick b{display:block;font-weight:500}
 .tick small{display:block;color:var(--muted);font-size:12.5px;line-height:1.45}
 .form-end{margin-top:18px}
+[hidden]{display:none!important}
+.views{margin-bottom:14px}
+.locked{border:0;margin:0;padding:0;min-width:0;opacity:.6}
+.form-grid.first,.form-grid.links{margin-top:16px}
+textarea{width:100%;resize:vertical;font:12.5px/1.5 var(--mono);padding:8px 10px;color:var(--text);background:var(--field);border:1px solid var(--line-2);border-radius:var(--r-s)}
+.facts{list-style:disc;padding-left:34px}.facts li+li{margin-top:5px}
+.note ul{margin:6px 0 0;padding-left:18px}
+.matrix{margin-top:16px;border:1px solid var(--line);border-radius:var(--r-s)}
+.matrix td:not(:first-child){width:120px}
+.matrix .part th{text-align:left;padding-top:14px}
+.pick{display:inline-flex;gap:7px;align-items:center;cursor:pointer;color:var(--text-2)}
+.pick input{margin:0;accent-color:var(--accent)}
+.feed .wrap{max-width:460px;overflow-wrap:anywhere;color:var(--text-2)}
+.door{max-width:400px;margin:0 auto;padding:12vh 20px 40px}
+.door .brand{padding:0;margin-bottom:28px}
+.door h1{font:600 20px/1.3 var(--sans);margin:0 0 16px}
+.door h2{font:600 14px/1.3 var(--sans);margin:26px 0 8px}
+.door form .field{margin-bottom:14px}
+.door form+.rowact,.door table+.rowact{margin-top:22px}
+.door p.small{margin-top:16px}
 .rowact.ends{justify-content:flex-end;flex-wrap:nowrap}
 
 /* game trap */

@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.6.0 (2026-12-22)
+
+- **Users.** The console can ask for a user name and password: local accounts, LDAP (Active Directory, OpenLDAP) and TACACS+. It stays
+  open, as before, until you create the first administrator on the new Users page.
+- **Permission groups** decide for every page whether it is hidden, can be viewed or can be managed. LDAP groups and TACACS+
+  attributes are mapped to them.
+- **Access log.** Sign-ins, opened pages, downloads, changes and refused attempts, with user and address. Filter, download as CSV or
+  JSONL, or send it to the SIEM over the syslog target you have already set. The change history now names the user, too.
+- `agentmirage users` lists accounts, sets a password or switches sign-in off, for when nobody can get in.
+- The console can serve HTTPS itself: `AGENTMIRAGE_TLS_CERT` and `AGENTMIRAGE_TLS_KEY`. Also new: `AGENTMIRAGE_LDAP_PASSWORD` and
+  `AGENTMIRAGE_TACACS_SECRET`. New dependency: `ldap3`.
+
 ## 0.5.0 (2026-12-22)
 
 - **Management report.** A new page sums up any period of whole days in plain words: blocked attacks and bots, the change since the

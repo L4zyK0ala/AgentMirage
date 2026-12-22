@@ -10,7 +10,7 @@ their own exploits and keep going at machine speed. AgentMirage is an awareness 
 practical sensor: it shows you whether they are already knocking, and gives you a way to
 stop them.
 
-> Status: 0.5.0, active development. Runs in production in front of a few small sites. Expect the
+> Status: 0.6.0, active development. Runs in production in front of a few small sites. Expect the
 > rule catalog to change often.
 
 > **How this was built.** Most of the code, rules and documentation were written by an AI
@@ -48,6 +48,12 @@ console shows who is playing right now, for how long, and whether a script or a 
 **Notifications.** Attacks, collectors and findings that wait for a decision, by e-mail, Microsoft Teams, Slack, webhook or Telegram.
 
 ![Notifications page with four channels, the mail server, the scheduled report and the recent deliveries](docs/img/notifications.png)
+
+**Users and access log.** Local, LDAP and TACACS+ sign-in, permission groups per page, and a log of who did what in the console.
+
+![Permission groups: for every page of the console a choice of hidden, view or manage](docs/img/users.png)
+
+![Access log with sign-ins, changes and refused attempts, filters and the SIEM setting](docs/img/access-log.png)
 
 **Settings & SIEM.** Live toggles for mode, the endless API trap, MirageNet community intel, Prometheus `/metrics`, Syslog/SIEM (CEF/RFC 5424/JSON), and HMAC-signed webhooks.
 
@@ -244,14 +250,45 @@ Syslog / SIEM export**. Changes go to `settings.json` next to the database, the 
 within 15 seconds, and each one is kept in a history with the time and the address it came from.
 The config file stays the starting point.
 
-Bind the console to a private address (home LAN or VPN). For shared networks, set
-`AGENTMIRAGE_ADMIN_TOKEN` to require HTTP Basic Auth or a Bearer token (except `/healthz`). It
+Bind the console to a private address (home LAN or VPN), and switch sign-in on where others can
+reach that address ([Users and the access log](#users-and-the-access-log)). It
 accepts a change only from its own page (same Origin, a per-process form token) and answers only to
 an IP address or `localhost` as Host, so a web page you visit cannot change settings or read the
 console through DNS rebinding. If you reach it by a name, list it in `AGENTMIRAGE_CONSOLE_HOSTS`.
 No JavaScript, strict CSP, every logged value escaped. Set `AGENTMIRAGE_TZ` (IANA name such as
 `UTC` or `Europe/Berlin`, or `UTC±HH`, default `UTC+3`) to control the console clock and daily
 rollover.
+
+### Users and the access log
+
+Out of the box the console has no sign-in. Create the first administrator on the **Users** page and
+it asks for a user name and password from then on.
+
+* **Ways to sign in:** local accounts, **LDAP** (Active Directory, OpenLDAP, FreeIPA; LDAPS or
+  STARTTLS with a checked certificate, never in the clear) and **TACACS+**. Local accounts always
+  work, so keep one for the day the directory is down.
+* **Permission groups** set every page to *hidden*, *view* or *manage*. A hidden page is missing
+  from the menu and refused by address; whoever only views gets no working buttons. LDAP groups and
+  TACACS+ attributes such as `priv-lvl=15` are mapped to permission groups; somebody who matches
+  none does not get in. *Try a sign-in* shows what the directory answers.
+* **Access log:** sign-ins, opened pages, downloads, changes and refused attempts, with user and
+  address, for 90 days to two years. Filter it, download it as CSV or JSONL, and send it to the
+  SIEM over the syslog target of the Settings page.
+* **Locked out?** On the server, `agentmirage users passwd NAME` sets a password (an unknown name
+  becomes an administrator) and `agentmirage users login-off` removes the sign-in. In Docker:
+  `docker compose exec admin python -m agentmirage users passwd NAME`.
+
+Passwords should not cross the network readable: give the console a certificate with
+`AGENTMIRAGE_TLS_CERT` and `AGENTMIRAGE_TLS_KEY` (paths inside the container, readable by its user),
+or put it behind HTTPS; behind a reverse proxy the log shows the proxy's address. Users, groups and
+directory settings are in `accounts.json` next to the database, readable by its owner only, with
+passwords as scrypt hashes. `AGENTMIRAGE_LDAP_PASSWORD` and `AGENTMIRAGE_TACACS_SECRET` keep those
+two secrets out of the file. TACACS+ itself protects passwords only weakly (MD5); use it on a
+management network. SAML, OpenID Connect, RADIUS and a second factor are not built in.
+
+`AGENTMIRAGE_ADMIN_TOKEN` still works: without accounts it protects the whole console (HTTP Basic
+Auth or Bearer), and with accounts it is the way in for scripts, with every right. `/healthz`,
+`/metrics` and `/feed/` never ask for a sign-in; the last two have tokens of their own.
 
 ### Notifications and the management report
 
@@ -282,6 +319,9 @@ The map uses country outlines from Natural Earth (public domain; `tools/build_wo
   live from **Settings & SIEM** (including a *Send test event* button), in YAML (`syslog:`), or via
   `AGENTMIRAGE_SYSLOG_HOST`, `AGENTMIRAGE_SYSLOG_PORT`, `AGENTMIRAGE_SYSLOG_PROTO`,
   `AGENTMIRAGE_SYSLOG_FORMAT` and `AGENTMIRAGE_SYSLOG_MIN_LEVEL`.
+* **The console's own access log** goes to the same target if you want it: sign-ins and changes, or
+  everything (**Access log → SIEM and storage**). CEF entries carry the product name
+  `AgentMirage Console` and event ids such as `console.login`.
 * **Blocked IP feeds:** the console serves active global blocks at `/feed/blocked.txt` (and
   IPv4/IPv6-only `/feed/blocked-v4.txt`, `/feed/blocked-v6.txt`, with `?category=` filtering and
   `ETag`/`304` support) for FortiGate, Palo Alto EDL, pfSense/OPNsense, `nftables` and HAProxy,

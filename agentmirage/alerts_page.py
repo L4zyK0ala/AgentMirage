@@ -8,7 +8,7 @@ from urllib.parse import urlencode
 from . import alerts, env, notify, report
 from .console import _ago, _e, _empty, _panel, _t
 from .i18n import t
-from .pages import Ctx, form, shell, toggle
+from .pages import Ctx, form, guarded, shell, toggle
 
 
 # ---------------------------------------------------------------------------------------------- the report
@@ -100,7 +100,7 @@ def _editor(ctx: Ctx, c: dict[str, Any] | None, kind: str) -> str:
               + _field("gap", t("Time between two attack messages", "İki saldırı mesajının arası en az"), _select("gap", v["gap"], [(g, _gap(g)) for g in alerts.GAPS]))
               + _field("ips", t("IP addresses", "IP adresleri"), _select("ips", "show" if v["ips"] else "hide", [
                   ("show", t("shown in full", "tam yazılsın")), ("hide", t("shortened (203.0.x.x)", "kısaltılsın (203.0.x.x)"))])))
-    return (f'<form method="post" action="/action" class="body">{_hidden(ctx, "channel_save", id=v["id"], kind=kind)}'
+    return guarded(ctx, "channel_save", f'<form method="post" action="/action" class="body">{_hidden(ctx, "channel_save", id=v["id"], kind=kind)}'
             + (f'<div class="form-grid">{"".join(parts)}</div>' if parts else "") + (f'<p class="muted small">{_e(how)}</p>' if how else "")
             + f'<fieldset class="ticks"><legend>{t("Messages", "Mesajlar")}</legend>{boxes}</fieldset><div class="form-grid">{limits}</div>'
             f'<div class="rowact form-end"><button class="btn primary" type="submit">{t("Save", "Kaydet")}</button><a class="btn" href="/notifications">{t("Cancel", "Vazgeç")}</a></div></form>')
@@ -135,7 +135,7 @@ def _channels(ctx: Ctx, cfg: dict[str, Any], state: dict[str, Any], tg: dict[str
     add = "".join(f'<a class="btn" href="/notifications?new={k}#edit">{_e(alerts.kind_name(k))}</a>' for k in alerts.KINDS)
     heads = (t("Channel", "Kanal"), t("Messages", "Mesajlar"), t("Status", "Durum"), t("On or off", "Açık/kapalı"), "")
     return (f'<div class="scroll"><table><thead><tr>{"".join(f"<th>{h}</th>" for h in heads)}</tr></thead><tbody>{"".join(rows)}</tbody></table></div>'
-            f'<div class="body rowact"><span class="muted small">{t("Add a channel:", "Kanal ekle:")}</span>{add}</div>')
+            + (f'<div class="body rowact"><span class="muted small">{t("Add a channel:", "Kanal ekle:")}</span>{add}</div>' if ctx.may("channel_save") else ""))
 
 
 def _mail(ctx: Ctx, mail: dict[str, Any]) -> str:
@@ -148,7 +148,8 @@ def _mail(ctx: Ctx, mail: dict[str, Any]) -> str:
               + _field("user", t("User (optional)", "Kullanıcı (isteğe bağlı)"), _input("user", mail["user"]))
               + _field("password", t("Password", "Parola"), _input("password", kind="password", hint=pw, more=" disabled" if fixed else ""))
               + f'<div class="field"><button class="btn primary" type="submit">{t("Save", "Kaydet")}</button></div>')
-    return (f'<form method="post" action="/action" class="body">{_hidden(ctx, "mail_server")}<div class="form-grid">{fields}</div></form>'
+    mail_form = f'<form method="post" action="/action" class="body">{_hidden(ctx, "mail_server")}<div class="form-grid">{fields}</div></form>'
+    return (guarded(ctx, "mail_server", mail_form) +
             f'<p class="note">{t("Needed for e-mail channels only. An empty server name removes the settings.", "Yalnız e-posta kanalları için gerekir. Sunucu adını boş kaydederseniz ayarlar silinir.")}</p>')
 
 
@@ -161,7 +162,8 @@ def _plan(ctx: Ctx, cfg: dict[str, Any]) -> str:
               + f'<div class="field"><button class="btn primary" type="submit">{t("Save", "Kaydet")}</button></div>')
     who = [c["name"] for c in cfg["channels"] if alerts.usable(c) and "report" in c["events"]]
     to = t("Goes to: ", "Alan kanallar: ") + ", ".join(who) if who else t("No channel has “Management report” ticked yet.", "Henüz hiçbir kanalda “Yönetici raporu” işaretli değil.")
-    return (f'<form method="post" action="/action" class="body">{_hidden(ctx, "report_plan")}<div class="form-grid">{fields}</div></form>'
+    plan_form = f'<form method="post" action="/action" class="body">{_hidden(ctx, "report_plan")}<div class="form-grid">{fields}</div></form>'
+    return (guarded(ctx, "report_plan", plan_form) +
             f'<div class="body rowact"><span class="muted small">{_e(to)}</span>'
             + (form(ctx, "report_now", t("Send last week's report now", "Geçen haftanın raporunu şimdi gönder"), cls="btn small") if who else "")
             + f'<a class="btn small" href="/report?range=week">{t("See it", "Raporu gör")}</a></div>')

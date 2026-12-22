@@ -361,6 +361,7 @@ async def simulate(out: Path) -> None:
     # the docs folder is gone: point the config at a placeholder so the console can still read the site list
     (out / "agentmirage.yaml").write_text(CONFIG.format(upstream="http://app:3000", docs="/srv/sites/docs"))
     channels(out)
+    people(out)
     print(f"wrote {db} ({len(events)} visits and attacks over {DAYS} days)")
 
 
@@ -382,10 +383,59 @@ def channels(out: Path) -> None:
         alerts.note(path, c[cid], event, ok, detail, now - ago * 3600)
 
 
-def serve(out: Path, port: int) -> None:
-    from agentmirage import admin
+def people(out: Path) -> None:
+    """Sample users, permission groups and an access log. Nobody knows the passwords: ``serve`` signs you in."""
+    import secrets
+
+    from agentmirage import access, accounts
+    now = time.time()
+    path = out / accounts.FILE_NAME
+    path.unlink(missing_ok=True)
+
+    def fill(d: dict) -> None:
+        d.update(login=True, siem="changes", groups=accounts.default_groups())
+        d["groups"][0]["tacacs"] = ["priv-lvl=15"]
+        d["groups"][1]["ldap"] = ["CN=SOC,OU=Groups,DC=shop,DC=example"]
+        d["ldap"].update(on=True, hosts=["dc1.shop.example", "dc2.shop.example"], base="DC=shop,DC=example", bind="CN=agentmirage,OU=Service,DC=shop,DC=example")
+        for name, full, group, ago in (("admin", "Break-glass account", "admins", 9), ("d.kaya", "Deniz Kaya", "admins", 0.01), ("ceo", "", "readers", 3)):
+            accounts.new_user(d, name, full, accounts.hash_password(secrets.token_urlsafe(20)), [group], False, now - 40 * 86400)
+            d["users"][-1]["last"] = now - ago * 86400
+        d["outside"] = {"ldap:e.arslan": {"full": "Evren Arslan", "last": now - 1900, "on": True, "groups": ["analysts"]},
+                        "ldap:s.tekin": {"full": "Selin Tekin", "last": now - 2.2 * 86400, "on": True, "groups": ["analysts"]},
+                        "ldap:o.usta": {"full": "Onur Usta", "last": now - 31 * 86400, "on": False, "groups": ["analysts"]}}
+    accounts.Store(path).change(fill)
+    log_path = out / access.FILE_NAME
+    log_path.unlink(missing_ok=True)
+    log = access.Log(log_path)
+    for ago, user, source, ip, kind, what, detail, ok in (
+            (2900, "s.tekin", "ldap", "10.20.4.31", "login", "login", "", True), (2890, "s.tekin", "ldap", "10.20.4.31", "view", "/campaigns", "hours=24", True),
+            (700, "ceo", "local", "10.20.1.8", "login", "login", "", True), (699, "ceo", "local", "10.20.1.8", "export", "/report/download", "range=month", True),
+            (410, "admin", "local", "10.20.9.77", "login", "login", "wrong password", False), (409, "admin", "local", "10.20.9.77", "login", "login", "wrong password", False),
+            (33, "e.arslan", "ldap", "10.20.4.18", "login", "login", "", True), (32, "e.arslan", "ldap", "10.20.4.18", "view", "/events", "hours=24 level=block", True),
+            (29, "e.arslan", "ldap", "10.20.4.18", "change", "block", "value=203.0.113.50 hours=168", True), (24, "e.arslan", "ldap", "10.20.4.18", "denied", "mode", "value=observe", False),
+            (15, "d.kaya", "local", "10.20.4.12", "login", "login", "", True), (12, "d.kaya", "local", "10.20.4.12", "change", "group_save", "name=Analysts id=analysts", True),
+            (9, "d.kaya", "local", "10.20.4.12", "change", "access_log", "siem=changes keep=365", True)):
+        log.add(kind, what, user=user, source=source, ip=ip, detail=detail, ok=ok, now=now - ago * 60)
+    log.close()
+
+
+def serve(out: Path, port: int, user: str = "d.kaya") -> None:
+    """The demo console, with ``user`` signed in already."""
+    from agentmirage import accounts, admin, gate
     os.environ.setdefault("AGENTMIRAGE_LANG", "en")
     app = admin.make_app(str(out / "agentmirage.sqlite3"), "block", str(out / "agentmirage.yaml"), background=False)
+    door = app[admin.GATE]
+    d, now = door.store.load(), time.time()
+    if d["login"]:
+        door.sessions.start("e.arslan", "ldap", ["analysts"], "10.20.4.18", 0, now - 1200)
+        cookie = door.sessions.start(user, "local", [], "10.20.4.12", accounts.local_user(d, user)["changed"], now)
+
+        @web.middleware
+        async def signed_in(request: web.Request, handler):
+            if gate.COOKIE not in request.cookies:
+                request = request.clone(headers={**request.headers, "Cookie": f"{gate.COOKIE}={cookie}"})
+            return await handler(request)
+        app.middlewares.insert(0, signed_in)
     web.run_app(app, host="127.0.0.1", port=port, access_log=None)
 
 
@@ -400,6 +450,8 @@ SHOTS = [   # file, path, window height
     ("report", "/report?range=7d", 1240),
     ("notifications", "/notifications", 1080),
     ("settings", "/settings", 1280),
+    ("users", "/users?view=groups&edit=analysts", 1180),
+    ("access-log", "/access-log", 900),
     ("kb", "/kb", 1130),
 ]
 
