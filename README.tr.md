@@ -10,7 +10,7 @@ zincirliyor, kendi istismar kodlarını yazıyor ve makine hızında ilerliyorla
 farkındalık projesi hem de pratik bir sensör: bu araçların kapınızı çalıp çalmadığını gösterir
 ve onları durdurmanın bir yolunu verir.
 
-> Durum: 0.2.4, aktif geliştirme. Birkaç küçük sitenin önünde canlıda çalışıyor. Kural kataloğu
+> Durum: 0.2.5, aktif geliştirme. Birkaç küçük sitenin önünde canlıda çalışıyor. Kural kataloğu
 > sık değişecek.
 
 > **Nasıl yapıldı.** Kodun, kuralların ve belgelerin çoğunu, projenin sahibinin yönlendirmesiyle

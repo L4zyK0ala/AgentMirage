@@ -222,6 +222,13 @@ class Pieces(unittest.TestCase):
         self.assertEqual(shares["block"], 1)
         self.assertLessEqual(sum(shares.values()), 10)
 
+    def test_only_one_detection_can_be_open(self):
+        from agentmirage import pages
+        row = {"ts": 0, "ip": "192.0.2.1", "site": "cat", "method": "GET", "path": "/", "scored": "[]", "level": "block", "category": "bot"}
+        page = pages.detections(pages.Ctx(path="/", query={}, token="t", mode="block", now=60), [row] * 3)
+        self.assertEqual(page.count('<details class="det" name="det"'), 3)     # one name: the browser keeps one open
+        self.assertEqual(page.count('name="det" open>'), 1)
+
     def test_the_overview_shows_a_trapped_request_as_trapped(self):
         import tempfile
         import time

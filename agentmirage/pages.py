@@ -397,7 +397,8 @@ def feed(ctx: Ctx, rows: list[dict[str, Any]], limit: int = 40, brief: bool = Fa
 
 
 def detections(ctx: Ctx, recent: list[dict[str, Any]], limit: int = 5) -> str:
-    """The latest detections, one line each; opening one shows the target without leaving the page."""
+    """The latest detections, one line each; opening one shows the target without leaving the page.
+    The shared ``name`` makes the browser close the one that was open, so the panel keeps its height."""
     if not recent:
         return _empty(t("No detections in this range.", "Bu aralıkta tespit yok."))
     out = []
@@ -405,7 +406,7 @@ def detections(ctx: Ctx, recent: list[dict[str, Any]], limit: int = 5) -> str:
         rules = json.loads(r.get("scored") or "[]")
         request = f'{r["method"]} {r["path"]}'
         out.append(
-            f'<details class="det"{" open" if i == 0 else ""}><summary><div style="min-width:0">'
+            f'<details class="det" name="det"{" open" if i == 0 else ""}><summary><div style="min-width:0">'
             f'<div class="t">{_e(cat_label(r.get("category")))}</div><div class="sub">{_e(_ago(r["ts"], ctx.now))} · {_e(r["ip"])}</div></div>'
             f'{sev_chip(r["level"])}</summary><dl>'
             f'<dt>{t("Rule", "Kural")}</dt><dd class="mono">{_e(rules[0] if rules else "—")}</dd>'

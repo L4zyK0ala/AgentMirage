@@ -10,7 +10,7 @@ their own exploits and keep going at machine speed. AgentMirage is an awareness 
 practical sensor: it shows you whether they are already knocking, and gives you a way to
 stop them.
 
-> Status: 0.2.4, active development. Runs in production in front of a few small sites. Expect the
+> Status: 0.2.5, active development. Runs in production in front of a few small sites. Expect the
 > rule catalog to change often.
 
 > **How this was built.** Most of the code, rules and documentation were written by an AI

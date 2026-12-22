@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.5 (2026-12-22)
+
+- Overview: opening one of the latest detections closes the one that was open, so the page keeps its layout.
+
 ## 0.2.4 (2026-12-22)
 
 - **New class `fake_browser` ("Fake browser", "Sahte tarayıcı").** Scripts that send a browser's User-Agent, alone or
