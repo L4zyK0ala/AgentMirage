@@ -4,6 +4,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 from pathlib import Path
 
 from aiohttp.test_utils import AioHTTPTestCase
@@ -37,6 +38,26 @@ class Ja4hAndCampaignsTests(unittest.TestCase):
         self.assertFalse(tracker.record(fp1, "198.51.100.2", now + 1))
         self.assertFalse(tracker.record(fp1, "198.51.100.3", now + 2))
         self.assertTrue(tracker.record(fp1, "198.51.100.4", now + 3))
+
+    def test_only_strong_hits_feed_the_rotating_ip_tracker(self):
+        from agentmirage import catalog
+        from agentmirage.engine import Rules
+        index = Rules(catalog.compiled(catalog.load())).index
+        index["bot.declared"] = {"id": "bot.declared", "score": 100, "confidence": "high"}
+        ok = lambda *hits, exempt=False: fingerprint.correlates(list(hits), index, exempt)   # noqa: E731
+        # honest python-requests users asking an API about odd URLs share one fingerprint: no correlation
+        self.assertFalse(ok("payload.sqli"))
+        self.assertFalse(ok("payload.traversal", "api.oversized_page"))
+        self.assertFalse(ok("probe.admin_panels", "recon.api_spec"))
+        self.assertFalse(ok("bot.declared"))
+        self.assertFalse(ok("payload.jndi", exempt=True))
+        self.assertFalse(ok())
+        # attack-tool evidence does correlate
+        self.assertTrue(ok("payload.jndi"))
+        self.assertTrue(ok("scanner.sqlmap_ua"))
+        self.assertTrue(ok("client.spoofed_browser"))
+        self.assertTrue(ok("probe.secrets_files"))
+        self.assertTrue(ok("payload.sqli", "probe.exploit_paths"))
 
     def test_honeytoken_chain_and_subnet_campaigns(self):
         ht = campaigns.HoneytokenTracker()
@@ -151,8 +172,8 @@ class CommunityAndRedisTests(unittest.TestCase):
 
                 md = f"Hello\n```json\n{raw}\n```\n"
                 extracted = community.extract_from_markdown(md)
-                base = json.loads((Path(__file__).resolve().parent.parent / "community" / "feed.json").read_text())
-                m1 = community.merge_bundles(base, extracted)
+                # an empty base: the real community/feed.json grows with every merged submission
+                m1 = community.merge_bundles({}, extracted)
                 self.assertEqual(m1["contributors"], 1)
                 self.assertEqual(m1["markers"][0]["reports"], 1)
                 m2 = community.merge_bundles(m1, extracted)
@@ -220,10 +241,36 @@ class CommunityAndRedisTests(unittest.TestCase):
             merged = rs.merge_load("203.0.113.88", IpState())
             self.assertEqual(merged.points, 95.0)
             self.assertEqual(merged.blocked_until, 1700086400.0)
+
+            # the proxy's path: queued for the writer thread, never on the event loop
+            ip_st.points = 40.0
+            ip_st.last_t = 1700000500.0
+            self.assertTrue(rs.save_later("203.0.113.89", ip_st))
+            self.assertTrue(rs.flush())
+            self.assertEqual(rs.merge_load("203.0.113.89", IpState()).points, 40.0)
         finally:
             rs.close()
             stop.set()
             srv.close()
+
+
+    def test_redis_outage_backs_off_instead_of_waiting_per_request(self):
+        with socket.socket() as probe:          # a port nobody listens on
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+        rs = redis_state.RedisState(f"redis://127.0.0.1:{port}/0")
+        try:
+            local = IpState()
+            local.points = 12.0
+            self.assertIs(rs.merge_load("203.0.113.7", local), local)
+            self.assertGreater(rs.down_until, time.time())
+            with mock.patch.object(redis_state.socket, "create_connection",
+                                   side_effect=AssertionError("must not reconnect during the backoff")):
+                self.assertFalse(rs.ping())
+                self.assertFalse(rs.save_later("203.0.113.7", local))
+                self.assertEqual(rs.merge_load("203.0.113.7", local).points, 12.0)
+        finally:
+            rs.close()
 
 
 class MetricsAndCommunityEndpointTests(AioHTTPTestCase):

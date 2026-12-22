@@ -120,9 +120,15 @@ Refusals come from `refused_daily`, which counts every 403 per day, site and add
 
 ## Known limits and roadmap
 
-* Per-IP state lives in one process. Shared state (Redis) for several nodes, an OpenResty/Lua
-  sensor reading the same `rules.json`, and log streaming (syslog/Kafka) are next.
-* Cross-IP correlation (one trap or honeytoken seen from many IPs, ASN-wide spray) is not done yet;
+* Per-IP state lives in one process unless `AGENTMIRAGE_REDIS_URL` is set. Redis is read once per
+  address new to a node (250 ms timeout) and written from a background thread; after a failure the
+  node answers from local memory for 30 s, so an outage never costs a timeout per request. Syslog is
+  sent from a background thread with the same back-off. An OpenResty/Lua sensor reading the same
+  `rules.json` is next.
+* Cross-IP correlation covers JA4H clusters (one HTTP fingerprint, 5+ addresses in 5 minutes), `/24`
+  campaigns and honeytoken reuse. A JA4H cluster only forms from strong hits (20+ points, not low
+  confidence; payload rules only at high confidence and never on `payload_exempt` paths), because
+  every python-requests, curl or Go client shares one fingerprint. ASN-wide spray is not done yet;
   CyberStrikeAI is documented to rotate proxies and fall back to Tor after a block.
 * `burst_pause` is low confidence; it ignores static assets so normal page loads do not count.
 * Link prefetching (Next.js `RSC` / `?_rsc=` requests, `/_next/`, Speculation Rules) creates many

@@ -10,7 +10,7 @@ their own exploits and keep going at machine speed. AgentMirage is an awareness 
 practical sensor: it shows you whether they are already knocking, and gives you a way to
 stop them.
 
-> Status: 0.2.0, active development. Runs in production in front of a few small sites. Expect the
+> Status: 0.2.1, active development. Runs in production in front of a few small sites. Expect the
 > rule catalog to change often.
 
 > **How this was built.** Most of the code, rules and documentation were written by an AI
@@ -148,7 +148,8 @@ A sensible order for an ISP, a hosting company or any multi-node setup:
 
 For multi-node setups, set `AGENTMIRAGE_REDIS_URL` (e.g. `redis://:pass@redis:6379/0`) to share
 per-IP scores and block windows across proxy instances via the built-in zero-dependency RESP2
-client (fails open to local memory if Redis is unreachable).
+client. Writes go through a background thread; if Redis is unreachable the node answers from
+local memory and retries after 30 s, so an outage never slows requests down.
 
 ## Shared addresses
 

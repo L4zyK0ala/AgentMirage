@@ -9,8 +9,8 @@ Example: ``ge11nn040000_9f86d081884c_000000000000``
 
 Proxy-added forwarding headers (CF-*, X-Forwarded-*, X-Real-IP, etc.) are excluded before hashing
 the ordered header list so the fingerprint reflects the client's HTTP stack rather than the proxy
-chain. When the same fingerprint appears across many distinct IPs while triggering rules (rotating
-proxy scraper / botnet), ``Ja4hTracker`` flags ``client.distributed_fingerprint``.
+chain. When the same fingerprint appears across many distinct IPs while triggering strong rules
+(``correlates``; rotating proxy scraper / botnet), ``Ja4hTracker`` flags ``client.distributed_fingerprint``.
 """
 
 from __future__ import annotations
@@ -84,6 +84,32 @@ def ja4h(method: str, headers: Iterable[tuple[str, str]], http_version: str = "1
     cookie_hash = _short_hash(",".join(cookie_names))
     return f"{m2}{v2}{c_flag}{r_flag}{cnt}{lang}_{hdr_hash}_{cookie_hash}"
 
+
+# Only hits that say "attack tool" count towards a rotating-IP cluster. A shared fingerprint alone proves
+# little: every python-requests, curl or Go client sends the same header set, so five honest API users
+# whose queries merely look odd would otherwise be tied together and each get this rule's 70 points.
+MIN_SCORE = 20
+IGNORED = {"bot.declared"}      # a declared bot is the bot policy's business, not a sign of rotation
+
+
+def correlates(hits: list[str], index: dict[str, dict[str, Any]], payload_exempt: bool = False) -> bool:
+    """True if any of ``hits`` is strong enough to feed the rotating-IP tracker.
+
+    Kept: rules of at least ``MIN_SCORE`` points that are not low-confidence. Payload rules only count
+    at high confidence (an honest client can send a quote or ``../`` in a query), and never on a path
+    the site marks ``payload_exempt``.
+    """
+    for h in hits:
+        rule = index.get(h)
+        if rule is None or h in IGNORED:
+            continue
+        conf = rule.get("confidence")
+        if conf == "low" or float(rule.get("score") or 0) < MIN_SCORE:
+            continue
+        if h.startswith("payload.") and (payload_exempt or conf != "high"):
+            continue
+        return True
+    return False
 
 class Ja4hTracker:
     """Detect rotating-IP botnets/scrapers sharing an identical JA4H fingerprint."""

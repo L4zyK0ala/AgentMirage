@@ -509,7 +509,9 @@ class Sensor:
         refused_bot = kind == "bot" and (site.bots == "block" or (site.bots == "hostile" and claimed is not None))
         if refused_bot:
             hits.append(bots.RULE_ID)
-        if hits and self.ja4h_tracker.record(fp, ip, now) and fingerprint.RULE_ID not in hits:
+        exempt = bool(site.payload_exempt) and request.path.startswith(tuple(site.payload_exempt))
+        if (fingerprint.correlates(hits, rules.index, exempt) and self.ja4h_tracker.record(fp, ip, now)
+                and fingerprint.RULE_ID not in hits):
             hits.append(fingerprint.RULE_ID)
         nav = rules.is_framework(ereq)
 
@@ -617,7 +619,7 @@ class Sensor:
         except Exception:  # never let bookkeeping take the site down
             log.exception("store write failed")
         if self.redis is not None and not shared:
-            self.redis.save(ip, st)
+            self.redis.save_later(ip, st)
         self.syslog.emit(ev, res)
         if st.blocked_until > now and not shared and not _in(ip, self.allow):
             self.webhook.notify_blocked(

@@ -2,13 +2,14 @@
 
 Activated by setting ``AGENTMIRAGE_REDIS_URL`` (e.g. ``redis://:password@redis:6379/0``).
 Uses a minimal zero-dependency RESP2 client over TCP so no extra Python package is required.
-Every operation fails open (logging at most once per minute) so a Redis outage never takes down
-a protected site; local in-memory state keeps working seamlessly.
+Every operation fails open (logging at most once per minute) and backs off after a failure, so a
+Redis outage never takes down a protected site; local in-memory state keeps working.
 """
 
 from __future__ import annotations
 
 import logging
+import queue
 import socket
 import threading
 import time
@@ -22,7 +23,8 @@ log = logging.getLogger("agentmirage.redis")
 
 KEY_PREFIX = "agentmirage:ip:"
 DEFAULT_TTL = 2 * 86400
-SOCKET_TIMEOUT = 1.0
+SOCKET_TIMEOUT = 1.0     # the writer thread
+READ_TIMEOUT = 0.25      # reads on the proxy's event loop: a healthy Redis answers in milliseconds
 
 
 def _encode_cmd(*args: str) -> bytes:
@@ -70,8 +72,71 @@ class _RespReader:
             pass
 
 
+class _Conn:
+    """One RESP connection. Not shared between threads: the proxy's event loop and the writer thread
+    each own one, so a slow write never holds a lock the event loop waits on."""
+
+    def __init__(self, owner: "RedisState", timeout: float):
+        self.owner = owner
+        self.timeout = timeout
+        self.sock: socket.socket | None = None
+        self.reader: _RespReader | None = None
+
+    def close(self) -> None:
+        if self.reader is not None:
+            self.reader.close()
+            self.reader = None
+        if self.sock is not None:
+            try:
+                self.sock.close()
+            except OSError:
+                pass
+            self.sock = None
+
+    def _connect(self) -> None:
+        o = self.owner
+        sock = socket.create_connection((o.host, o.port), timeout=self.timeout)
+        sock.settimeout(self.timeout)
+        self.sock, self.reader = sock, _RespReader(sock)
+        if o.password:
+            self._send(*(("AUTH", o.username, o.password) if o.username else ("AUTH", o.password)))
+        if o.db:
+            self._send("SELECT", str(o.db))
+
+    def _send(self, *args: str) -> Any:
+        assert self.sock is not None and self.reader is not None
+        self.sock.sendall(_encode_cmd(*args))
+        return self.reader.read_reply()
+
+    def cmd(self, *args: str) -> Any:
+        o = self.owner
+        if time.time() < o.down_until:
+            return None          # Redis failed recently: answer locally, do not wait on a dead host
+        reused = self.sock is not None
+        for attempt in range(2):
+            try:
+                if self.sock is None:
+                    self._connect()
+                return self._send(*args)
+            except Exception as exc:  # noqa: BLE001
+                self.close()
+                if attempt == 1 or not reused:   # retry only a connection that had gone stale
+                    o.failed(exc)
+                    return None
+        return None
+
+
 class RedisState:
-    """Thread-safe, fail-open Redis/Valkey backend for sharing ``IpState`` across proxy nodes."""
+    """Fail-open Redis/Valkey backend for sharing ``IpState`` across proxy nodes.
+
+    Reads (``merge_load``, once per address new to this node) run on the caller's thread with a short
+    timeout; writes from the proxy go through ``save_later`` to a background thread. After any failure
+    every call answers locally for ``BACKOFF`` seconds, so a Redis outage costs at most one short
+    timeout per window instead of one per request.
+    """
+
+    BACKOFF = 30.0
+    MAX_QUEUE = 5000
 
     def __init__(self, url: str, ttl: int = DEFAULT_TTL):
         p = urlparse(url)
@@ -83,61 +148,39 @@ class RedisState:
         self.username = p.username or ""
         self.db = int((p.path or "/0").lstrip("/") or "0")
         self.ttl = ttl
-        self._lock = threading.Lock()
-        self._sock: socket.socket | None = None
-        self._reader: _RespReader | None = None
+        self.down_until = 0.0
         self._last_err = 0.0
+        self._lock = threading.Lock()                       # guards the caller-side connection
+        self._conn = _Conn(self, READ_TIMEOUT)
+        self._writer = _Conn(self, SOCKET_TIMEOUT)          # used only by the writer thread
+        self._q: queue.Queue[tuple[str, str] | None] = queue.Queue(maxsize=self.MAX_QUEUE)
+        self._thread: threading.Thread | None = None
+        self._thread_lock = threading.Lock()
 
-    def _close_unlocked(self) -> None:
-        if self._reader is not None:
-            self._reader.close()
-            self._reader = None
-        if self._sock is not None:
-            try:
-                self._sock.close()
-            except OSError:
-                pass
-            self._sock = None
+    def failed(self, exc: Exception) -> None:
+        now = time.time()
+        self.down_until = now + self.BACKOFF
+        if now - self._last_err >= 60:
+            self._last_err = now
+            log.warning("redis %s:%d failed, answering locally for %ds: %s", self.host, self.port,
+                        int(self.BACKOFF), exc)
 
     def close(self) -> None:
+        with self._thread_lock:
+            thread = self._thread
+            if thread is not None and thread.is_alive():
+                try:
+                    self._q.put_nowait(None)
+                except queue.Full:
+                    pass
+        if thread is not None:
+            thread.join(timeout=1.0)
         with self._lock:
-            self._close_unlocked()
-
-    def _connect_unlocked(self) -> None:
-        if self._sock is not None:
-            return
-        sock = socket.create_connection((self.host, self.port), timeout=SOCKET_TIMEOUT)
-        sock.settimeout(SOCKET_TIMEOUT)
-        reader = _RespReader(sock)
-        self._sock, self._reader = sock, reader
-        if self.password:
-            if self.username:
-                self._send_unlocked("AUTH", self.username, self.password)
-            else:
-                self._send_unlocked("AUTH", self.password)
-        if self.db:
-            self._send_unlocked("SELECT", str(self.db))
-
-    def _send_unlocked(self, *args: str) -> Any:
-        assert self._sock is not None and self._reader is not None
-        self._sock.sendall(_encode_cmd(*args))
-        return self._reader.read_reply()
+            self._conn.close()
 
     def _cmd(self, *args: str) -> Any:
         with self._lock:
-            for attempt in range(2):
-                try:
-                    self._connect_unlocked()
-                    return self._send_unlocked(*args)
-                except Exception as exc:  # noqa: BLE001
-                    self._close_unlocked()
-                    if attempt == 1:
-                        now = time.time()
-                        if now - self._last_err >= 60:
-                            self._last_err = now
-                            log.warning("redis %s:%d failed: %s", self.host, self.port, exc)
-                        return None
-        return None
+            return self._conn.cmd(*args)
 
     def ping(self) -> bool:
         return self._cmd("PING") == "PONG"
@@ -152,7 +195,41 @@ class RedisState:
             return None
 
     def save(self, ip: str, st: IpState) -> bool:
+        """Write now, on the caller's thread (tools and tests); the proxy uses ``save_later``."""
         return self._cmd("SET", KEY_PREFIX + ip, state_to_json(st), "EX", str(self.ttl)) == "OK"
+
+    def save_later(self, ip: str, st: IpState) -> bool:
+        """Queue a write for the background thread. Never blocks; drops the write if Redis is down or behind."""
+        if time.time() < self.down_until:
+            return False
+        with self._thread_lock:
+            if self._thread is None or not self._thread.is_alive():
+                self._thread = threading.Thread(target=self._write_loop, name="agentmirage-redis", daemon=True)
+                self._thread.start()
+        try:
+            self._q.put_nowait((ip, state_to_json(st)))
+            return True
+        except queue.Full:
+            return False
+
+    def flush(self, timeout: float = 2.0) -> bool:
+        """Wait until queued writes are sent (tests)."""
+        end = time.time() + timeout
+        while self._q.unfinished_tasks and time.time() < end:
+            time.sleep(0.01)
+        return not self._q.unfinished_tasks
+
+    def _write_loop(self) -> None:
+        while True:
+            item = self._q.get()
+            try:
+                if item is None:
+                    self._writer.close()
+                    return
+                ip, doc = item
+                self._writer.cmd("SET", KEY_PREFIX + ip, doc, "EX", str(self.ttl))
+            finally:
+                self._q.task_done()
 
     def merge_load(self, ip: str, local: IpState) -> IpState:
         """Merge remote state into ``local`` if another node recorded a newer score or longer block."""

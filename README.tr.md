@@ -10,7 +10,7 @@ zincirliyor, kendi istismar kodlarını yazıyor ve makine hızında ilerliyorla
 farkındalık projesi hem de pratik bir sensör: bu araçların kapınızı çalıp çalmadığını gösterir
 ve onları durdurmanın bir yolunu verir.
 
-> Durum: 0.2.0, aktif geliştirme. Birkaç küçük sitenin önünde canlıda çalışıyor. Kural kataloğu
+> Durum: 0.2.1, aktif geliştirme. Birkaç küçük sitenin önünde canlıda çalışıyor. Kural kataloğu
 > sık değişecek.
 
 > **Nasıl yapıldı.** Kodun, kuralların ve belgelerin çoğunu, projenin sahibinin yönlendirmesiyle
@@ -153,8 +153,8 @@ Bir internet servis sağlayıcısı, barındırma şirketi ya da çok sunuculu b
 
 Çok sunuculu yapılarda `AGENTMIRAGE_REDIS_URL` (ör. `redis://:sifre@redis:6379/0`) tanımlayarak
 yerleşik (harici paket gerektirmeyen) RESP2 istemcisiyle tüm proxy düğümleri arasında IP skorlarını
-ve engel pencerelerini gerçek zamanlı paylaşabilirsiniz (Redis kesilirse yerel bellekle fail-open
-çalışmaya devam eder).
+ve engel pencerelerini gerçek zamanlı paylaşabilirsiniz. Yazmalar arka planda yapılır; Redis
+erişilemezse düğüm yerel bellekle çalışır ve 30 sn sonra yeniden dener, istekler yavaşlamaz.
 
 ## Ortak adresler
 

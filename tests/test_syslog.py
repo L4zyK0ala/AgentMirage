@@ -1,7 +1,9 @@
 import json
 import socket
 import threading
+import time
 import unittest
+from unittest import mock
 
 from agentmirage.syslog_out import SyslogConfig, SyslogSender, format_message
 
@@ -93,6 +95,30 @@ class SyslogTests(unittest.TestCase):
             finally:
                 sender.close()
 
+
+    def test_emit_never_waits_on_a_dead_collector(self):
+        # TEST-NET-1 is unroutable: a connect there hangs until its timeout, but only in the worker thread
+        sender = SyslogSender(SyslogConfig(host="192.0.2.1", port=514, proto="tcp", fmt="json"))
+        try:
+            started = time.monotonic()
+            for _ in range(50):
+                sender.emit(SAMPLE_EV, SAMPLE_RES)
+            self.assertLess(time.monotonic() - started, 0.5)
+        finally:
+            sender.close()
+
+    def test_failed_send_backs_off(self):
+        sender = SyslogSender(SyslogConfig(host="127.0.0.1", port=9, proto="tcp", fmt="json"))
+        with mock.patch("agentmirage.syslog_out.socket.create_connection", side_effect=OSError("refused")):
+            self.assertTrue(sender.emit(SAMPLE_EV, SAMPLE_RES))
+            deadline = time.monotonic() + 2.0
+            while sender._down_until == 0.0 and time.monotonic() < deadline:
+                time.sleep(0.01)
+        try:
+            self.assertGreater(sender._down_until, time.time())
+            self.assertFalse(sender.emit(SAMPLE_EV, SAMPLE_RES))   # dropped while backing off, not queued
+        finally:
+            sender.close()
 
 if __name__ == "__main__":
     unittest.main()

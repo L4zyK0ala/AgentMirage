@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.2.1 (2026-12-22)
+
+- **Redis and syslog no longer block the proxy.** Both used blocking sockets on the event loop: an
+  unreachable Redis host stalled every request for up to 2 s (4 s for a TCP syslog collector).
+  Redis writes (`save_later`) and every syslog send now run on background threads; Redis reads use a
+  250 ms timeout; after any failure both answer locally / drop for 30 s instead of retrying per request.
+- **`client.distributed_fingerprint` only forms clusters from strong hits.** Every python-requests,
+  curl or Go client shares one JA4H fingerprint, so five honest API users whose queries merely looked
+  odd could each get 70 points. Only hits of 20+ points that are not low confidence count now; payload
+  rules count only at high confidence and never on a site's `payload_exempt` paths; `bot.declared`
+  never counts (`fingerprint.correlates`).
+- Test: the MirageNet merge test no longer reads the live `community/feed.json`, which grows with every
+  merged submission.
+- 0.2.0 on PyPI and the `0.2.0` image were built from different commits (the tag was moved after the
+  PyPI upload); 0.2.1 republishes both from one commit.
+
 ## 0.2.0 (2026-12-21)
 
 - **JA4H HTTP fingerprinting & Cross-IP campaigns** (`agentmirage/fingerprint.py`, `agentmirage/campaigns.py`):

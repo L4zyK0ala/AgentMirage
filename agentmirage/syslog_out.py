@@ -6,8 +6,8 @@ Sends scored security events over UDP or TCP in one of three formats:
 * ``json``    – JSON payload inside RFC 5424 (ideal for Logstash / Vector / Fluent Bit / Graylog)
 
 All attacker-controlled fields (path, User-Agent, site, IP) are stripped of CR/LF and escaped per
-format so a crafted request cannot inject forged syslog lines. Delivery is best-effort and never
-blocks or crashes the proxy.
+format so a crafted request cannot inject forged syslog lines. Delivery is best-effort: a background
+thread sends, so a slow or dead collector never blocks or crashes the proxy.
 """
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import logging
+import queue
 import socket
 import threading
 import time
@@ -205,21 +206,32 @@ def format_message(ev: dict[str, Any], res: dict[str, Any], cfg: SyslogConfig, h
 
 
 class SyslogSender:
-    """Thread-safe best-effort UDP/TCP syslog emitter."""
+    """Best-effort UDP/TCP syslog emitter that never blocks the proxy.
+
+    ``emit`` only formats the message and queues it; a background thread does the DNS lookup,
+    the connect and the send. After a failed send the sender drops messages for ``BACKOFF``
+    seconds instead of retrying on every event, so a dead collector costs nothing per request.
+    """
+
+    BACKOFF = 30.0
+    MAX_QUEUE = 2000
 
     def __init__(self, cfg: SyslogConfig | None = None, hostname: str | None = None):
         self.cfg = cfg or SyslogConfig()
         self.hostname = hostname or socket.gethostname() or "agentmirage"
-        self._lock = threading.Lock()
-        self._sock: socket.socket | None = None
+        self._lock = threading.Lock()            # guards cfg and the worker thread handle
+        self._sock: socket.socket | None = None  # used only by the worker thread (and close at shutdown)
         self._target: tuple[str, int, str] | None = None
         self._last_err = 0.0
+        self._down_until = 0.0
+        self._q: queue.Queue[tuple[SyslogConfig, bytes] | None] = queue.Queue(maxsize=self.MAX_QUEUE)
+        self._thread: threading.Thread | None = None
 
     def configure(self, cfg: SyslogConfig) -> None:
         with self._lock:
             if cfg != self.cfg:
-                self.close_unlocked()
                 self.cfg = cfg
+                self._down_until = 0.0     # a new target deserves a fresh try; the worker reconnects
 
     def close_unlocked(self) -> None:
         if self._sock is not None:
@@ -232,13 +244,41 @@ class SyslogSender:
 
     def close(self) -> None:
         with self._lock:
-            self.close_unlocked()
+            thread = self._thread
+            if thread is not None and thread.is_alive():
+                try:
+                    self._q.put_nowait(None)
+                except queue.Full:
+                    pass
+        if thread is not None:
+            thread.join(timeout=1.0)
+        self.close_unlocked()
 
     def _warn(self, exc: Exception) -> None:
         now = time.time()
         if now - self._last_err >= 60:
             self._last_err = now
             log.warning("syslog send to %s:%d (%s) failed: %s", self.cfg.host, self.cfg.port, self.cfg.proto, exc)
+
+    def _ensure_thread(self) -> None:
+        if self._thread is None or not self._thread.is_alive():
+            self._thread = threading.Thread(target=self._worker, name="agentmirage-syslog", daemon=True)
+            self._thread.start()
+
+    def _worker(self) -> None:
+        while True:
+            item = self._q.get()
+            if item is None:
+                return
+            cfg, payload = item
+            if time.time() < self._down_until:
+                continue
+            try:
+                self._send_raw(payload, cfg)
+            except Exception as exc:  # noqa: BLE001 (never let syslog affect proxying)
+                self.close_unlocked()
+                self._down_until = time.time() + self.BACKOFF
+                self._warn(exc)
 
     def _send_raw(self, payload: bytes, cfg: SyslogConfig) -> bool:
         target = (cfg.host, cfg.port, cfg.proto)
@@ -255,8 +295,9 @@ class SyslogSender:
             self._sock.sendto(payload[:8192], addr)
             return True
 
-        # TCP with newline framing and single reconnect retry
+        # TCP with newline framing; one retry only when an open connection had gone stale
         wire = payload + b"\n"
+        reused = self._sock is not None and self._target == target
         for attempt in range(2):
             try:
                 if self._sock is None or self._target != target:
@@ -268,24 +309,31 @@ class SyslogSender:
                 return True
             except OSError:
                 self.close_unlocked()
-                if attempt == 1:
+                if attempt == 1 or not reused:
                     raise
         return False
 
     def emit(self, ev: dict[str, Any], res: dict[str, Any]) -> bool:
-        """Send one scored event if syslog is enabled and meets ``min_level``. Never raises."""
+        """Queue one scored event if syslog is enabled and meets ``min_level``. Never raises, never blocks."""
         with self._lock:
             cfg = self.cfg
             if not cfg.enabled:
                 return False
             if LEVEL_RANK.get(str(res.get("level") or "none"), 0) < LEVEL_RANK.get(cfg.min_level, 0):
                 return False
+            if time.time() < self._down_until:
+                return False
             try:
                 payload = format_message(ev, res, cfg, self.hostname)
-                return self._send_raw(payload, cfg)
-            except Exception as exc:  # noqa: BLE001 (never let syslog affect proxying)
+            except Exception as exc:  # noqa: BLE001
                 self._warn(exc)
                 return False
+            self._ensure_thread()
+        try:
+            self._q.put_nowait((cfg, payload))
+            return True
+        except queue.Full:
+            return False
 
     def send_test(self, cfg: SyslogConfig | None = None) -> tuple[bool, str]:
         """Send a synthetic test event and return ``(ok, detail)``."""
@@ -296,20 +344,19 @@ class SyslogSender:
               "status": 200, "ua": "AgentMirage-Syslog-Test/1.0", "family": "other", "country": None}
         res = {"points": 25.0, "level": "watch", "category": "recon", "frameworks": [],
                "hits": ["syslog.test"], "scored": ["syslog.test"]}
-        with self._lock:
-            try:
-                payload = format_message(ev, res, use, self.hostname)
-                # Use a short-lived socket so testing doesn't disturb an active sender target.
-                if use.proto == "udp":
-                    infos = socket.getaddrinfo(use.host, use.port, 0, socket.SOCK_DGRAM)
-                    family, socktype, proto, _, addr = infos[0]
-                    with socket.socket(family, socktype, proto) as s:
-                        s.settimeout(2.0)
-                        s.sendto(payload[:8192], addr)
-                else:
-                    with socket.create_connection((use.host, use.port), timeout=2.5) as s:
-                        s.settimeout(2.5)
-                        s.sendall(payload + b"\n")
-                return True, f"Sent {use.fmt.upper()} test event to {use.host}:{use.port} ({use.proto.upper()})."
-            except Exception as exc:  # noqa: BLE001
-                return False, f"{type(exc).__name__}: {exc}"
+        try:
+            payload = format_message(ev, res, use, self.hostname)
+            # A short-lived socket of its own, so a test never touches the worker's connection.
+            if use.proto == "udp":
+                infos = socket.getaddrinfo(use.host, use.port, 0, socket.SOCK_DGRAM)
+                family, socktype, proto, _, addr = infos[0]
+                with socket.socket(family, socktype, proto) as s:
+                    s.settimeout(2.0)
+                    s.sendto(payload[:8192], addr)
+            else:
+                with socket.create_connection((use.host, use.port), timeout=2.5) as s:
+                    s.settimeout(2.5)
+                    s.sendall(payload + b"\n")
+            return True, f"Sent {use.fmt.upper()} test event to {use.host}:{use.port} ({use.proto.upper()})."
+        except Exception as exc:  # noqa: BLE001
+            return False, f"{type(exc).__name__}: {exc}"
