@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.2.4 (2026-12-22)
+
+- **New class `fake_browser` ("Fake browser", "Sahte tarayıcı").** Scripts that send a browser's User-Agent, alone or
+  from rotating addresses, used to be listed as scanners; most of them only collect pages. `scanner` now means a
+  scanning tool or a hunt for `.env`, `.git` and admin panels. Scores and blocking are unchanged. Clients already
+  recorded are moved on the first start. **If a firewall reads a feed with `?category=scanner`, make it
+  `?category=scanner,fake_browser`** to keep getting these addresses.
+- **One word for one thing, in English and Turkish.** Classes: "Scanner / probe" is now "Automated scanning" and
+  "Attack payload" is "Attack attempt" (it also covers password spraying). A refused request is "Blocked" everywhere, as
+  in the Result column. The Turkish texts no longer mix çatı/çerçeve, panel/ekran/konsol or süzgeç/filtre, and use
+  "tarayıcı" only for a browser: a crawler is a "doğrulanmış bot", a scanner "tarama aracı".
+- The change history on the Settings page names each change in words instead of an internal id.
+- A test now catches f-strings that only Python 3.12 and later accept, so the console keeps starting on 3.11.
+
 ## 0.2.3 (2026-12-22)
 
 - **The console no longer calls itself a web application firewall.** AgentMirage is a helper next to your WAF;

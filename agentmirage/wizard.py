@@ -156,7 +156,7 @@ def collect(a: Asker, scenario: str | None = None) -> dict[str, Any]:
         if net != "-":
             ans["network"] = net
         else:
-            ans["listen"] = a.ask(t("Where should the verdict port listen?", "Karar portu nerede dinlesin?"),
+            ans["listen"] = a.ask(t("Where should the verdict port listen?", "Karar portu hangi adreste dinlesin?"),
                                   f"127.0.0.1:{VERDICT_PORT}", _bind)
         ans["client_ip_header"] = a.choose(t("Which header carries the visitor's IP?", "Ziyaretçi IP'si hangi başlıkta geliyor?"), [
             ("x-forwarded-for", t("set by the proxy (the usual case)", "proxy'nin eklediği (olağan durum)")),
@@ -164,10 +164,10 @@ def collect(a: Asker, scenario: str | None = None) -> dict[str, Any]:
             ("x-real-ip", "nginx real_ip / OpenResty"),
         ], "x-forwarded-for")
         ans["trusted"] = _split(a.ask(t("Addresses your proxy asks from (CIDR, comma-separated)",
-                                        "Proxy'nizin soracağı adresler (CIDR, virgülle)"),
+                                        "Proxy'nizin istek göndereceği adresler (CIDR, virgülle)"),
                                       "172.16.0.0/12,127.0.0.1/32", _cidrs))
     else:
-        ans["listen"] = a.ask(t("Where should AgentMirage listen for your proxy?", "AgentMirage sizin proxy'niz için nerede dinlesin?"),
+        ans["listen"] = a.ask(t("Where should AgentMirage listen for your proxy?", "AgentMirage, proxy'nizden gelen istekleri hangi adreste dinlesin?"),
                               "127.0.0.1:8080", _bind)
         ans["client_ip_header"] = a.choose(t("Which header does your proxy put the visitor's IP in?",
                                              "Proxy'niz ziyaretçi IP'sini hangi başlığa koyuyor?"), [
@@ -185,7 +185,7 @@ def collect(a: Asker, scenario: str | None = None) -> dict[str, Any]:
     if not (catalog.ROOT / "Dockerfile").exists():
         ans["image"] = a.ask(t("Container image to run (from the project's releases)",
                                "Çalıştırılacak konteyner imajı (projenin sürümlerinden)"), env("IMAGE", PUBLISHED_IMAGE))
-    ans["admin_bind"] = a.ask(t("Admin page address (keep it off the internet)", "Yönetim sayfası adresi (internete açmayın)"),
+    ans["admin_bind"] = a.ask(t("Console address (keep it off the internet)", "Konsolun adresi (internete açmayın)"),
                               "127.0.0.1:8140", _bind)
     ans["telegram"] = a.yes(t("Send a daily digest to Telegram?", "Günlük özet Telegram'a gitsin mi?"), False)
     return ans
@@ -237,8 +237,8 @@ def _collect_replay(a: Asker, ans: dict[str, Any]) -> dict[str, Any]:
     if ans["ip_from"] != "remote_addr":
         ans["trusted"] = _split(a.ask(t("Your proxies / load balancers (CIDR)", "Proxy / yük dengeleyicileriniz (CIDR)"),
                                       "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16", _cidrs))
-    ans["db"] = a.yes(t("Also save results so the SOC console can show them?",
-                        "Sonuçlar SOC ekranında görülebilsin diye kaydedilsin mi?"), True)
+    ans["db"] = a.yes(t("Also save results so the console can show them?",
+                        "Sonuçlar konsolda görülebilsin diye kaydedilsin mi?"), True)
     return ans
 
 
@@ -249,9 +249,9 @@ def _collect_export(a: Asker, ans: dict[str, Any]) -> dict[str, Any]:
                       ("regex", t("tab-separated list for FortiWeb, F5, cloud WAFs", "FortiWeb, F5, bulut WAF'ları için sekmeli liste"))):
         if a.yes(f"{key}: {desc}?", True):
             ans["formats"].append(key)
-    ans["min_confidence"] = a.choose(t("Lowest confidence to include", "Dahil edilecek en düşük güven"), [
+    ans["min_confidence"] = a.choose(t("Lowest confidence to include", "Dahil edilecek en düşük güven düzeyi"), [
         ("high", t("framework markers only, near-zero false positives", "yalnız çerçeve işaretleri, yanlış alarm neredeyse yok")),
-        ("medium", t("adds scanners and payload patterns", "tarayıcılar ve saldırı kalıpları da")),
+        ("medium", t("adds scanners and payload patterns", "tarama araçları ve saldırı kalıpları da")),
         ("low", t("everything (noisy)", "hepsi (gürültülü)")),
     ], "high")
     ans["action"] = a.choose(t("ModSecurity action", "ModSecurity eylemi"), [
@@ -523,8 +523,8 @@ def _replay_script(ans: dict[str, Any]) -> str:
     quoted = " ".join(_sh(a) for a in args)
     tail = ""
     if ans.get("db"):
-        tail = ("\n# " + t("Open the SOC console on the results (choose the 30-day range for older logs):",
-                           "Sonuçları SOC ekranında açmak için (eski loglar için 30 gün aralığını seçin):")
+        tail = ("\n# " + t("Open the console on the results (choose the 30-day range for older logs):",
+                           "Sonuçları konsolda açmak için (eski loglar için 30 gün aralığını seçin):")
                 + "\n# python3 -m agentmirage admin --db agentmirage-replay.sqlite3 --host 127.0.0.1 --port 8140\n")
     return "#!/bin/sh\n# " + t("Written by `agentmirage setup` (replay).", "`agentmirage setup` tarafından yazıldı (replay).") + "\nset -e\n" + quoted + "\n" + tail
 
@@ -560,8 +560,8 @@ def _steps_docker(ans: dict[str, Any]) -> str:
     lines += [t("1. Build and start:", "1. Derleyip başlatın:"), "", "```bash",
               "docker compose -f docker-compose.yml --env-file .env up -d --build",
               "docker compose -f docker-compose.yml --env-file .env ps", "```", "",
-              t(f"   The admin page answers on http://{admin}. Keep it off the internet.",
-                f"   Yönetim sayfası http://{admin} adresinde. İnternete açmayın."), ""]
+              t(f"   The console answers on http://{admin}. Keep it off the internet.",
+                f"   Konsol http://{admin} adresinde. İnternete açmayın."), ""]
     if s == "forward-auth":
         name, _ = _verdict_snippet(ans)
         lines += [t(f"2. Add `{name}` to your {ans.get('front', 'nginx')} configuration for {hosts} and reload it. "
@@ -570,10 +570,10 @@ def _steps_docker(ans: dict[str, Any]) -> str:
                     "Trafiği proxy'niz taşımaya devam eder; önce AgentMirage'a sorar, 200 (geç) ya da 403 alır."), "",
                   t("3. Check it: a request with User-Agent `sqlmap/1.8` must show up in the console. "
                     "Verdict mode has no traps and cannot see response codes; see docs/INTEGRATION.md.",
-                    "3. Deneyin: User-Agent'ı `sqlmap/1.8` olan bir istek ekranda görünmeli. "
+                    "3. Deneyin: User-Agent'ı `sqlmap/1.8` olan bir istek konsolda görünmeli. "
                     "Karar modunda tuzak yoktur ve yanıt kodları görülmez; bkz. docs/INTEGRATION.md."), "",
                   t("4. Watch the console for a week in observe mode. Then set AGENTMIRAGE_MODE=block in .env and run step 1 again.",
-                    "4. Bir hafta izleme modunda ekranı takip edin. Sonra .env içinde AGENTMIRAGE_MODE=block yapıp 1. adımı tekrarlayın."), "",
+                    "4. Bir hafta izleme modunda konsolu takip edin. Sonra .env içinde AGENTMIRAGE_MODE=block yapıp 1. adımı tekrarlayın."), "",
                   t("Rollback: remove the auth line / middleware / import and reload the proxy.",
                     "Geri alma: auth satırını / middleware'i / import'u kaldırıp proxy'yi yeniden yükleyin."), ""]
         if ans.get("telegram"):
@@ -590,9 +590,9 @@ def _steps_docker(ans: dict[str, Any]) -> str:
     lines += [t("3. Your apps now see AgentMirage as the client. Tell them to trust AgentMirage for the visitor IP "
                 "(X-Forwarded-For / X-Real-IP / CF-Connecting-IP are all set), or rate limits will treat every visitor as one.",
                 "3. Uygulamalarınız artık istemci olarak AgentMirage'u görür. Ziyaretçi IP'si için AgentMirage'a güvenmelerini sağlayın "
-                "(X-Forwarded-For / X-Real-IP / CF-Connecting-IP üçü de dolduruluyor); yoksa istek sınırları tüm ziyaretçileri tek kişi sayar."), "",
+                "(X-Forwarded-For / X-Real-IP / CF-Connecting-IP üçü de dolduruluyor); yoksa hız sınırları tüm ziyaretçileri tek kişi sayar."), "",
               t("4. Watch the console for a week in observe mode. Then set AGENTMIRAGE_MODE=block in .env and run step 1 again.",
-                "4. Bir hafta izleme modunda ekranı takip edin. Sonra .env içinde AGENTMIRAGE_MODE=block yapıp 1. adımı tekrarlayın."), "",
+                "4. Bir hafta izleme modunda konsolu takip edin. Sonra .env içinde AGENTMIRAGE_MODE=block yapıp 1. adımı tekrarlayın."), "",
               t("Rollback: point the tunnel / proxy back at the apps; `docker compose down` keeps the data volume.",
                 "Geri alma: tüneli / proxy'yi yeniden uygulamalara yönlendirin; `docker compose down` veri hacmini korur."), ""]
     if ans.get("telegram"):

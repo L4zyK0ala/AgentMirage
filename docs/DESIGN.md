@@ -32,7 +32,9 @@ the validator rejects nested quantifiers (attacker-controlled input, ReDoS).
 * `traffic_daily` counts every request per day, site and kind of client, and how many clients reached 1, 10, 100, 1,000
   and 10,000 requests that day. The counts per address stay in memory for the current day.
 * A client's category is the most specific one any of its hits carries:
-  `ai_framework > ai_agent > attacker > scanner > recon`.
+  `ai_framework > ai_agent > attacker > scanner > recon > fake_browser`. `fake_browser` is a script that sends a
+  browser's User-Agent and did nothing worse, usually a scraper; `scanner` is a scanning tool or a hunt for `.env`,
+  `.git` and admin panels.
 * **Shared addresses** (`shared_addresses` in the catalog) are the exception. Every Cloudflare Worker that calls another
   customer's zone arrives as `2a06:98c0:3600::103`, so one bad Worker would lock out all the others. There, points do not
   add up, no block window opens and the behaviour rules are off (they would mix unrelated clients). Instead block mode
@@ -47,7 +49,7 @@ tunnel / CDN / load balancer ──► agentmirage proxy ──┬─► upstrea
                                        │
                                        └─► SQLite (scored events, clients, per-IP state)
                                                ▲
-                              agentmirage admin ────┘ read-only: SOC console, daily digest
+                              agentmirage admin ────┘ read-only: console, daily digest
 ```
 
 * **Client IP**: `client_ip.header` is `cf-connecting-ip`, `x-forwarded-for`, `x-real-ip` or

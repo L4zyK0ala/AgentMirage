@@ -120,15 +120,56 @@ def connect(path: str | Path, readonly: bool = False) -> sqlite3.Connection:
         elif "hfp" not in cols:
             db.execute("ALTER TABLE events ADD COLUMN hfp TEXT")
         db.execute("CREATE INDEX IF NOT EXISTS events_hfp ON events (hfp)")
+        if db.execute("PRAGMA user_version").fetchone()[0] < 1:
+            _relabel_fake_browsers(db)
+            db.execute("PRAGMA user_version = 1")
+            db.commit()
     db.row_factory = sqlite3.Row
     return db
+
+
+# 0.2.4 split `fake_browser` (rank 5) off `scanner` (rank 3) and so moved `bot` and later classes up by one. Saved states
+# keep the older numbers plus a flag: a 0.2.3 proxy (a rollback, or another node on the same Redis) still reads them.
+SCANNER, FAKE_BROWSER = 3, 5
+FAKE_BROWSER_RULES = {"client.spoofed_browser", "client.distributed_fingerprint"}
+ONLY_FAKE = FAKE_BROWSER_RULES | {"bot.declared"}
+
+
+def _is_fake_browser(rules: set[str]) -> bool:
+    """These rule ids show a script posing as a browser and nothing worse."""
+    return bool(rules & FAKE_BROWSER_RULES) and rules <= ONLY_FAKE
+
+
+def _relabel_fake_browsers(db: sqlite3.Connection) -> None:
+    """Once, for databases from before 0.2.4: move clients recorded as scanners that were only fake browsers."""
+    seen: dict[str, set[str]] = {}
+    for ip, hits in db.execute("""SELECT DISTINCT ip, hits FROM events
+                                  WHERE ip IN (SELECT ip FROM clients WHERE category = 'scanner')"""):
+        seen.setdefault(ip, set()).update(json.loads(hits))
+    ips = [(ip,) for ip, rules in seen.items() if _is_fake_browser(rules)]
+    for table in ("clients", "events", "refused_daily"):
+        db.executemany(f"UPDATE {table} SET category = 'fake_browser' WHERE ip = ? AND category = 'scanner'", ips)  # noqa: S608
+
+
+def _rank_out(rank: int | None) -> int | None:
+    if rank is None or rank < FAKE_BROWSER:
+        return rank
+    return SCANNER if rank == FAKE_BROWSER else rank - 1
+
+
+def _rank_in(o: dict[str, Any]) -> int | None:
+    rank = o["category_rank"]
+    if o.get("fake_browser") or (rank == SCANNER and _is_fake_browser(set(o["last_scored"]))):
+        return FAKE_BROWSER
+    return rank if rank is None or rank < FAKE_BROWSER else rank + 1
 
 
 def state_to_json(st: IpState) -> str:
     return json.dumps({
         "events": [e.__dict__ for e in st.events],
         "points": st.points, "last_t": st.last_t, "last_scored": st.last_scored,
-        "category_rank": st.category_rank, "frameworks": sorted(st.frameworks),
+        "category_rank": _rank_out(st.category_rank), "fake_browser": st.category_rank == FAKE_BROWSER,
+        "frameworks": sorted(st.frameworks),
         "blocked_until": st.blocked_until, "site_blocked": st.site_blocked,
     })
 
@@ -140,7 +181,7 @@ def state_from_json(text: str) -> IpState:
     st.points = o["points"]
     st.last_t = o["last_t"]
     st.last_scored = o["last_scored"]
-    st.category_rank = o["category_rank"]
+    st.category_rank = _rank_in(o)
     st.frameworks = set(o["frameworks"])
     st.blocked_until = o.get("blocked_until", 0.0)
     st.site_blocked = o.get("site_blocked") or {}
@@ -303,7 +344,7 @@ def _bucket_seconds(hours: int) -> int:
 
 
 def soc(db: sqlite3.Connection, hours: int, now: float | None = None) -> dict[str, Any]:
-    """Extra aggregates for the SOC console (the JSON API keeps using `summary`)."""
+    """Extra aggregates for the console (the JSON API keeps using `summary`)."""
     now = time.time() if now is None else now
     since = int(now - hours * 3600)
     size = _bucket_seconds(hours)

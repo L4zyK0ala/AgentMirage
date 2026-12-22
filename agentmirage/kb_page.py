@@ -28,7 +28,7 @@ def _flow_svg() -> str:
               "WAF'a, olayları SIEM'e gönderir.")
     return (f'<svg class="flow" viewBox="0 0 860 200" role="img" aria-label="{_e(label)}">'
             + box(1, 8, t("Visitors", "Ziyaretçiler"), t("people, bots, agents", "insan, bot, ajan"))
-            + box(235, 8, t("Your WAF or CDN", "WAF'ınız ya da CDN"), t("known attacks", "bilinen saldırılar"))
+            + box(235, 8, t("Your WAF or CDN", "WAF'ınız ya da CDN'iniz"), t("known attacks", "bilinen saldırılar"))
             + box(469, 8, "AgentMirage", t("AI agents, traps", "YZ ajanları, tuzaklar"), "us")
             + box(703, 8, t("Your site", "Siteniz"), t("app or API", "uygulama ya da API"))
             + box(469, 140, "SIEM / SOAR", t("optional", "isteğe bağlı"))
@@ -51,7 +51,7 @@ def _methods() -> dict[str, tuple[str, str]]:
                  t("The device downloads the list of blocked addresses every few minutes and refuses them itself.",
                    "Cihaz, engellenen adreslerin listesini birkaç dakikada bir indirir ve onları kendisi reddeder.")),
         "sync": (t("Sync script", "Eşitleme betiği"),
-                 t("A script from contrib/bouncers copies the same list into a product that can not download it.",
+                 t("A script from contrib/bouncers copies the same list into a product that cannot download it.",
                    "contrib/bouncers altındaki bir betik, aynı listeyi kendisi indiremeyen ürüne kopyalar.")),
         "inline": (t("Verdict for each request", "Her istek için karar"),
                    t("The load balancer asks AgentMirage before it passes a request on.",
@@ -78,12 +78,12 @@ def _guides(base: str) -> list[dict[str, Any]]:
             "fields": [("Name", "AgentMirage-Blocked-v4"), ("URI", feed_v4), 
                  ("Refresh Rate", "5 minutes"), ("Policy action", "DENY")],
             "steps": [
-                t("Set AGENTMIRAGE_FEED_TOKEN in your admin container environment.",
-                  "Admin konteyner ortamında AGENTMIRAGE_FEED_TOKEN değişkenini tanımlayın."),
+                t("Set AGENTMIRAGE_FEED_TOKEN in the environment of the admin container.",
+                  "Admin konteynerinin ortamında AGENTMIRAGE_FEED_TOKEN değişkenini tanımlayın."),
                 t("In FortiGate: Security Fabric → External Connectors → Create New → Threat Feeds → IP Address.",
                   "FortiGate arayüzünde: Security Fabric → External Connectors → Create New → Threat Feeds → IP Address."),
                 t("Paste the IPv4 feed URL (add &category=ai_framework,attacker to block only high-confidence attacks).",
-                  "IPv4 besleme adresini yapıştırın (yalnızca yüksek güvenli saldırılar için &category=ai_framework,attacker ekleyin)."),
+                  "IPv4 liste adresini yapıştırın (yalnızca güven düzeyi yüksek saldırıları engellemek için &category=ai_framework,attacker ekleyin)."),
                 t("Set Refresh Rate to 5 minutes and attach the feed as Source in a DENY policy at the top of the list.",
                   "Yenileme süresini 5 dakika yapın ve en üst sıradaki DENY Firewall Policy kuralında Source olarak seçin."),
             ],
@@ -119,7 +119,7 @@ def _guides(base: str) -> list[dict[str, Any]]:
                 t("Open Firewall → Aliases → Add, choose Type = URL Table (IPs).",
                   "Firewall → Aliases → Add bölümünü açın ve Type = URL Table (IPs) seçin."),
                 t("Paste the IPv4 feed URL (create a second alias for /feed/blocked-v6.txt if using IPv6).",
-                  "IPv4 besleme adresini yapıştırın (IPv6 kullanıyorsanız /feed/blocked-v6.txt için ikinci bir alias oluşturun)."),
+                  "IPv4 liste adresini yapıştırın (IPv6 kullanıyorsanız /feed/blocked-v6.txt için ikinci bir takma ad oluşturun)."),
                 t("Add a WAN / Floating Block rule with Source = AgentMirage_Blocked above your web allow rules.",
                   "Web izin kurallarınızın üstüne Source = AgentMirage_Blocked olan bir WAN / Floating Block kuralı ekleyin."),
             ],
@@ -238,7 +238,7 @@ def _guides(base: str) -> list[dict[str, Any]]:
                 t("For Wazuh: copy contrib/wazuh/agentmirage_decoders.xml and agentmirage_rules.xml and restart wazuh-manager.",
                   "Wazuh için: contrib/wazuh/agentmirage_decoders.xml ve agentmirage_rules.xml dosyalarını kopyalayıp wazuh-manager'ı yeniden başlatın."),
                 t("For n8n / Shuffle / custom APIs: configure Active response webhook and verify X-AgentMirage-Signature.",
-                  "n8n / Shuffle / özel API'ler için: Anlık engelleme webhook'unu açın ve X-AgentMirage-Signature başlığını doğrulayın."),
+                  "n8n / Shuffle / özel API'ler için: Engel bildirimi webhook'unu açın ve X-AgentMirage-Signature başlığını doğrulayın."),
             ],
             "code": ("# Wazuh setup:\nsudo cp contrib/wazuh/agentmirage_decoders.xml /var/ossec/etc/decoders/\n"
                      "sudo cp contrib/wazuh/agentmirage_rules.xml    /var/ossec/etc/rules/\n"

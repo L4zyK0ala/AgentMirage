@@ -383,7 +383,7 @@ def make_app(db_path: str, mode: str, config_path: str | None = None, background
                 msg = (t("Yesterday's summary was sent to Telegram.", "Dünün özeti Telegram'a gönderildi.")
                        if await notify.send(text) else
                        t("!Telegram did not take the message. Check the token and the chat id; the reason is in the admin log.",
-                         "!Telegram mesajı kabul etmedi. Token ve sohbet kimliğini kontrol edin; nedeni admin logunda."))
+                         "!Telegram mesajı kabul etmedi. Token ve sohbet kimliğini kontrol edin; nedeni admin konteynerinin logunda."))
                 raise web.HTTPSeeOther(back + ("&" if "?" in back else "?") + urlencode({"msg": msg}))
             try:
                 if do.startswith("feed_"):
@@ -617,13 +617,13 @@ def apply_action(do: str, form, st: settings.Settings, eff: dict[str, Any], conf
     if do == "crawler":
         name = str(form.get("name", ""))
         if name not in crawler_names:
-            raise ValueError(t("Unknown crawler.", "Bilinmeyen tarayıcı."))
+            raise ValueError(t("Unknown crawler.", "Bilinmeyen bot."))
         off = set(st.crawlers_off)
         off.discard(name) if value == "on" else off.add(name)
         st.crawlers_off = sorted(off)
         st.note("crawler", f"{name} {value}", who, now)
         return t(f"Crawler {name}: {'passes' if value == 'on' else 'refused'}.",
-                 f"{name} tarayıcısı: {'geçer' if value == 'on' else 'reddedilir'}.")
+                 f"{name} botu: {'geçer' if value == 'on' else 'engellenir'}.")
     if do == "previews":
         st.previews = value == "on"
         st.note("previews", value, who, now)
@@ -641,8 +641,8 @@ def apply_action(do: str, form, st: settings.Settings, eff: dict[str, Any], conf
             raise ValueError(t("Unknown value.", "Bilinmeyen değer."))
         st.tarpit = value == "on"
         st.note("tarpit", value, who, now)
-        return t(f"Infinite API tarpit: {value}. Applies within 15 s.",
-                 f"Sonsuz API tuzağı {'açıldı' if st.tarpit else 'kapatıldı'}. 15 sn içinde uygulanır.")
+        return t(f"Endless API trap: {value}. The proxy applies it within 15 s.",
+                 f"Sonsuz API tuzağı {'açıldı' if st.tarpit else 'kapatıldı'}. Proxy 15 sn içinde uygular.")
     if do == "community_share":
         if value not in ("on", "off"):
             raise ValueError(t("Unknown value.", "Bilinmeyen değer."))

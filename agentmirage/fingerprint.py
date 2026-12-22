@@ -32,7 +32,7 @@ PROXY_HEADERS = {
 RULE_ID = "client.distributed_fingerprint"
 RULE: dict[str, Any] = {
     "id": RULE_ID,
-    "category": "scanner",
+    "category": "fake_browser",     # the hits that tie the addresses together outrank it when they are worse
     "score": 70,
     "confidence": "medium",
     "sources": ["AD"],

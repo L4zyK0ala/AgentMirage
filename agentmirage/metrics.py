@@ -99,10 +99,10 @@ def render(db: sqlite3.Connection, *, mode: str = "observe", manual_blocks: int 
             "SELECT COALESCE(SUM(requests), 0) AS reqs, COALESCE(SUM(bytes), 0) AS bytes FROM tarpit_daily"
         ).fetchone()
         lines += [
-            "# HELP agentmirage_tarpit_requests_total Total requests trapped in the infinite API tarpit.",
+            "# HELP agentmirage_tarpit_requests_total Total requests answered by the endless API trap.",
             "# TYPE agentmirage_tarpit_requests_total counter",
             f"agentmirage_tarpit_requests_total {tp['reqs']}",
-            "# HELP agentmirage_tarpit_tokens_est_total Estimated tokens wasted in the infinite API tarpit.",
+            "# HELP agentmirage_tarpit_tokens_est_total Estimated tokens spent in the endless API trap.",
             "# TYPE agentmirage_tarpit_tokens_est_total counter",
             f"agentmirage_tarpit_tokens_est_total {int(tp['bytes']) // 4}",
         ]

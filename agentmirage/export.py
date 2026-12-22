@@ -106,7 +106,7 @@ def _attack_tag(sig: dict[str, Any]) -> str:
     for key, tag in _ATTACK_TAG:
         if key in rid.split(".", 1)[1]:
             return tag
-    return "attack-reputation-scanner" if sig["category"] in ("ai_framework", "ai_agent", "scanner") else "attack-generic"
+    return "attack-reputation-scanner" if sig["category"] in ("ai_framework", "ai_agent", "scanner", "fake_browser") else "attack-generic"
 
 
 def _family_chain(fams: list[str]) -> list[tuple[str, str]]:

@@ -276,7 +276,7 @@ def format_report(r: Report, top: int = 20) -> str:
         out += ["", t("Rules that scored", "Puan veren kurallar"), "-" * 78]
         out += [f"{n:>7}  {rid}" for rid, n in r.rules.most_common(15)]
     if r.parsed and not ranked:
-        out += ["", t("Nothing reached the watch level in this log.", "Bu logda izleme eşiğine ulaşan istemci yok.")]
+        out += ["", t("Nothing reached the watch level in this log.", "Bu logda izleme düzeyine ulaşan istemci yok.")]
     if r.lines and r.parsed == 0:
         out += ["", t("No line could be read: check --format (combined or json).",
                       "Hiçbir satır okunamadı: --format değerini kontrol edin (combined ya da json).")]

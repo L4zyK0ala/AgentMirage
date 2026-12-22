@@ -115,7 +115,7 @@ def daily_text(db: sqlite3.Connection, day: dt.date, mode: str, extra: str | Non
     section(t("Attack types", "Saldırı türleri"),
             [f"{t('Blocked by hand', 'Elle engellenen') if c == 'manual' else cat_label(c)}: {num(n)} {req}, {num(k)} {ip}"
              for c, n, k in s["categories"]])
-    section(t("AI attack frameworks", "YZ saldırı çatıları"), [f"{fw}: {num(k)} {ip}" for fw, k in s["frameworks"][:5]])
+    section(t("AI attack frameworks", "YZ saldırı çerçeveleri"), [f"{fw}: {num(k)} {ip}" for fw, k in s["frameworks"][:5]])
     section(t("Countries of the attacks", "Saldırıların geldiği ülkeler"),
             [f"{country_name(c) if c else t('unknown', 'bilinmiyor')}: {num(n)} {req}, {num(k)} {ip}" for c, n, k in s["countries"][:5]])
     rules = Rules(catalog.compiled(catalog.load()))

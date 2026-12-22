@@ -354,7 +354,7 @@ def digest_line(path: Path) -> str | None:
     if not p and not c:
         return None
     return t(f"Feed watcher: {p} marker proposals and {c} new framework candidates wait (console › Proposals)",
-             f"Kaynak izleyici: {p} işaret önerisi ve {c} yeni çatı adayı onay bekliyor (konsol › Öneriler)")
+             f"Kaynak izleyici: {p} işaret önerisi ve {c} yeni çerçeve adayı onay bekliyor (konsol › Öneriler)")
 
 
 # ---------------------------------------------------------------------------------------------- console decisions
@@ -418,7 +418,7 @@ def decide(path: Path, st: settings.Settings, do: str, form: Any, who: str, now:
         elif do == "feed_approve_high":
             todo = [p for p in data["proposals"] if p["status"] == "pending" and p["confidence"] == "high"]
             if not todo:
-                raise ValueError(t("No high-confidence proposal waits.", "Bekleyen yüksek güvenli öneri yok."))
+                raise ValueError(t("No high-confidence proposal waits.", "Güven düzeyi yüksek olan bekleyen öneri yok."))
             done = 0
             for p in sorted(todo, key=lambda p: len(p["value"])):    # shorter first: it covers the longer ones
                 if p["status"] != "pending":
@@ -430,7 +430,7 @@ def decide(path: Path, st: settings.Settings, do: str, form: Any, who: str, now:
                 done += 1
             st.note("feed_approve_high", f"{done} markers (100)", who, now)
             msg = t(f"{done} high-confidence markers added (100 points).",
-                    f"{done} yüksek güvenli işaret eklendi (100 puan).")
+                    f"Güven düzeyi yüksek {done} işaret eklendi (100 puan).")
         elif do in ("feed_watch", "feed_ignore"):
             c = next((x for x in data["candidates"] if x["repo"] == key), None)
             if c is None or c["status"] != "new":

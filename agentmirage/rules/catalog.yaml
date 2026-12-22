@@ -98,6 +98,7 @@ categories:
   - attacker          # attack payloads, honeytoken reuse
   - scanner           # off-the-shelf scanners and opportunistic probing
   - recon             # API/spec discovery; weak alone
+  - fake_browser      # a script posing as a browser, nothing worse seen (store.py keeps saved ranks valid)
 
 limits:                         # input is truncated before matching (ReDoS guard)
   user_agent: 512
@@ -366,7 +367,7 @@ signatures:
       tools that copied an old string. IE 7 compatibility view on Windows 10 (Outlook fetching mail images) is left
       out on purpose. Missed by the 2026-12-21 staging test, where dirb passed as a browser.
   - id: client.spoofed_browser
-    category: scanner
+    category: fake_browser
     field: header_names
     op: missing_header
     value: accept-language

@@ -262,5 +262,30 @@ class WizardTests(unittest.TestCase):
         self._check_docker(wizard.build(ans, self.out, catalog.ROOT))
 
 
+class Python311Syntax(unittest.TestCase):
+    """The package supports 3.11, CI runs 3.13: an f-string that reuses its own quote only fails on 3.11."""
+
+    def test_no_f_string_reuses_its_quote(self):
+        import tokenize
+        start, end = getattr(tokenize, "FSTRING_START", None), getattr(tokenize, "FSTRING_END", None)
+        if start is None:
+            self.skipTest("3.11 finds these itself")
+        bad = []
+        for path in sorted((Path(__file__).parent.parent / "agentmirage").glob("*.py")):
+            with path.open("rb") as f:
+                open_quotes: list[str] = []
+                for tok in tokenize.tokenize(f.readline):
+                    if tok.type == end:
+                        open_quotes.pop()
+                    elif tok.type in (start, tokenize.STRING):
+                        text = tok.string.lstrip("rRbBfFuU")
+                        inside = [q for q in open_quotes if (q in text if len(q) == 1 else text.startswith(q) or q in text)]
+                        if inside or (open_quotes and "\\" in text):
+                            bad.append(f"{path.name}:{tok.start[0]}")
+                        if tok.type == start:
+                            open_quotes.append(text)
+        self.assertEqual(bad, [])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -11,7 +11,7 @@ Especially in scope:
 - a request that makes the sensor crash, hang or use unbounded memory (it sits in
   front of real sites)
 - a way to make the sensor believe a forged client IP (`client_ip` handling)
-- HTML or script injection in the SOC console or the digest through logged values
+- HTML or script injection in the console or the digest through logged values
   (IP, User-Agent, path)
 - a regex in the catalog with catastrophic backtracking
 - reading files outside a static site's folder

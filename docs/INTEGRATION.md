@@ -169,7 +169,8 @@ writes the addresses it blocks everywhere to `blocklist.json` every 30 s, and th
 * `/feed/blocked.json` (also `-v4.json` / `-v6.json`): expiry, category and frameworks, for scripts filling AWS WAF
   IP sets or Cloudflare IP lists
 
-Optional query parameters: `?category=ai_framework,attacker` (enforce only specific threat classes at the firewall)
+Optional query parameters: `?category=ai_framework,attacker` (enforce only specific threat classes at the firewall;
+the classes are `ai_framework`, `ai_agent`, `attacker`, `scanner`, `recon`, `fake_browser`, `manual`)
 and `?source=score|console`. Every feed response sets an `ETag` and honors `If-None-Match` (`304 Not Modified`) so
 frequent polling causes zero unnecessary reloads.
 

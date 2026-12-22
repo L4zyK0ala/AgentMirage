@@ -39,10 +39,11 @@ SEVERITY = _Sev()
 _CAT = {
     "ai_framework": ("AI attack framework", "YZ saldırı çerçevesi"),
     "ai_agent": ("AI agent behaviour", "YZ ajanı davranışı"),
-    "attacker": ("Attack payload", "Saldırı yükü"),
-    "scanner": ("Scanner / probe", "Tarayıcı / sonda"),
+    "attacker": ("Attack attempt", "Saldırı girişimi"),
+    "scanner": ("Automated scanning", "Otomatik tarama"),
     "recon": ("Reconnaissance", "Keşif"),
-    "bot": ("Declared bot", "Kendini bot diye tanıtan"),
+    "fake_browser": ("Fake browser", "Sahte tarayıcı"),
+    "bot": ("Declared bot", "Bot"),
     "uninspected": ("Body not inspected", "Gövde incelenemedi"),
 }
 
@@ -55,9 +56,9 @@ def cat_label(c: str | None) -> str:
 def watchlist() -> list[tuple[str, str, str]]:
     return [
         ("artex", "ARTEX", t("norma/spa-api-recon UA, fork markers", "norma/spa-api-recon UA, fork işaretleri")),
-        ("cairn", "Cairn", t("no marker · behaviour and traps only", "imza yok · yalnız davranış ve tuzaklar")),
+        ("cairn", "Cairn", t("no marker · behaviour and traps only", "işaret yok · yalnız davranış ve tuzaklar")),
         ("pentagi", "PentAGI", t("HeadlessChrome double fetch, PentAGI/ UA", "HeadlessChrome çift istek, PentAGI/ UA")),
-        ("hexstrike", "HexStrike AI", t("HexStrike-* UA, XSS marker", "HexStrike-* UA, XSS işaretçisi")),
+        ("hexstrike", "HexStrike AI", t("HexStrike-* UA, XSS marker", "HexStrike-* UA, XSS işareti")),
         ("cyberstrikeai", "CyberStrikeAI", t("WebShell UA, :OSPROBE_ command", "WebShell UA, :OSPROBE_ komutu")),
     ]
 
@@ -223,7 +224,7 @@ def _posture(s: dict[str, Any], soc: dict[str, Any]) -> str:
     level = soc["posture_1h"] or "none"
     if level == "none":
         badge = f'<span class="chip on">{t("Quiet", "Sakin")}</span>'
-        text = t("No client crossed the watch level in the last hour.", "Son 1 saatte izleme eşiğini aşan istemci yok.")
+        text = t("No client reached the watch level in the last hour.", "Son 1 saatte izleme düzeyine ulaşan istemci yok.")
     else:
         badge = sev_chip(level)
         short = SEVERITY[level]["short"]

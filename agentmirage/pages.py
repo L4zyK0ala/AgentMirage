@@ -115,7 +115,7 @@ def nav_groups() -> list[tuple[str, list[tuple[str, str, str]]]]:
         ]),
         (t("Detection & traps", "Tespit ve tuzaklar"), [
             ("rules", "/rules", t("Rules", "Kurallar")),
-            ("bots", "/bots", t("Bots & crawlers", "Botlar ve tarayıcılar")),
+            ("bots", "/bots", t("Bots & crawlers", "Botlar")),
             ("proposals", "/proposals", t("Proposals", "Öneriler")),
             ("game", "/game", t("Game trap", "Oyun tuzağı")),
         ]),
@@ -165,7 +165,7 @@ def shell(ctx: Ctx, active: str, title: str, subtitle: str, body: str, *, ranges
 <main class="main">
 <header class="head"><h1>{_e(title)}<small>{_e(subtitle)}</small></h1>{mode_box(ctx)}{tabs}</header>
 {flash}{body}
-<footer><span>{t("Only requests that scored are stored · query strings never · 30-day retention", "Yalnız puan alan istekler kaydedilir · sorgu dizgesi saklanmaz · 30 gün saklama")}</span>
+<footer><span>{t("Only requests that scored are stored · query strings never · 30-day retention", "Yalnız puan alan istekler kaydedilir · sorgu dizgesi saklanmaz · kayıtlar 30 gün tutulur")}</span>
 <span>{t("Changes apply within 15 s, nothing restarts", "Değişiklikler 15 sn içinde uygulanır, hiçbir şey yeniden başlamaz")}</span></footer>
 </main></div></body></html>"""
 
@@ -183,7 +183,7 @@ def mode_box(ctx: Ctx) -> str:
         text = t("Block mode answers 403 to a client from the moment it reaches 100 points, for 24 hours; on a site "
                  "with the bot policy, to every declared bot. Hand-blocked addresses are refused in both modes.",
                  "Engelleme modunda 100 puana ulaşan istemciye 24 saat boyunca 403 döner. Bot politikası açık sitede "
-                 "kendini bot diye tanıtan her istemci reddedilir. Elle engellenen adresler iki modda da reddedilir.")
+                 "User-Agent'ında bot olduğunu yazan her istemci reddedilir. Elle engellenen adresler iki modda da reddedilir.")
         button = form(ctx, "mode", t("Switch to block mode", "Engelleme moduna geç"), fields={"value": "block"},
                       cls="btn danger")
     return f'<details class="mode"><summary>{pill}</summary><div class="drop"><p>{text}</p>{button}</div></details>'
@@ -323,7 +323,7 @@ def country_table(rows: list[dict[str, Any]], limit: int = 10) -> str:
     body = "".join(
         f'<tr><td>{cell(r["country"])}</td><td class="num">{r["clients"]}</td>'
         f'<td class="num">{r["events"]}</td><td class="num">{r["refused"] or 0}</td></tr>' for r in rows[:limit])
-    heads = [t("Country", "Ülke"), t("Clients", "İstemci"), t("Events", "Olay"), t("Refused", "Reddedilen")]
+    heads = [t("Country", "Ülke"), t("Clients", "İstemci"), t("Events", "Olay"), t("Blocked", "Engellenen")]
     return ("<div class='scroll'><table><thead><tr>" + "".join(f"<th>{h}</th>" for h in heads)
             + f"</tr></thead><tbody>{body}</tbody></table></div>")
 
@@ -339,10 +339,10 @@ def kpis(ctx: Ctx, s: dict[str, Any], soc: dict[str, Any], ref: dict[str, int], 
     return kpi_strip([
         (t("Block level", "Engel düzeyi"), lv["block"], t("clients, 100+ points", "istemci, 100+ puan"), clients),
         (t("Suspect", "Şüpheli"), lv["suspect"], t("clients, 60–99 points", "istemci, 60–99 puan"), clients),
-        (t("Refused", "Reddedilen"), ref["requests"], t(f"requests from {ref['ips']} clients", f"istek, {ref['ips']} istemciden"), events(result="refused")),
-        (t("Declared bots", "Kendini tanıtan bot"), ref["bots"], t("clients", "istemci"), events(rule="bot.declared")),
+        (t("Blocked", "Engellenen"), ref["requests"], t(f"requests from {ref['ips']} clients", f"istek, {ref['ips']} istemciden"), events(result="refused")),
+        (t("Declared bots", "Botlar"), ref["bots"], t("clients", "istemci"), events(rule="bot.declared")),
         (t("Scored events", "Puanlanan olay"), soc["events"], t("requests that hit a rule", "kural tetikleyen istek"), events()),
-        (t("Blocked by hand", "Elle engellenen"), manual, t("addresses now", "şu anki adres"), "/settings"),
+        (t("Blocked by hand", "Elle engellenen"), manual, t("addresses now", "adres, şu anda"), "/settings"),
     ])
 
 
@@ -360,13 +360,13 @@ def result_chip(r: dict[str, Any]) -> str:
     elif status == 404:
         got = t("no such page", "sayfa yok")
     elif status == 429:
-        got = t("rate limited", "hız sınırı")
+        got = t("rate limited", "hız sınırına takıldı")
     elif status >= 500:
         got = t("site error", "site hatası")
     elif 300 <= status < 400:
         got = t("redirect", "yönlendirme")
     elif status >= 400:
-        got = t("rejected by the site", "site kabul etmedi")
+        got = t("rejected by the site", "site reddetti")
     else:
         got = t("answered", "yanıt verildi")
     return (f"<span class='res {res}'>{_e(result_name(res))}</span>"
@@ -475,10 +475,10 @@ def events_page(ctx: Ctx, rows: list[dict[str, Any]], total: int, filters: dict[
         (t("Critical", "Kritik"), {"level": "block"}, filters.get("level") == "block"),
         ("POST", {"method": "POST"}, filters.get("method", "").upper() == "POST"),
         (t("4xx errors", "4xx hataları"), {"status": "4xx"}, filters.get("status", "").lower() == "4xx"),
-        (t("Feed markers", "Kaynak işaretleri"), {"rule": "feed.*"}, filters.get("rule") == "feed.*"),
+        (t("Approved markers", "Onaylanan işaretler"), {"rule": "feed.*"}, filters.get("rule") == "feed.*"),
     ]
     qchips = (
-        '<div class="qchips"><span>' + t("Quick filters", "Hızlı süzgeç") + '</span>'
+        '<div class="qchips"><span>' + t("Quick filters", "Hızlı filtreler") + '</span>'
         + "".join(
             f'<a class="qchip{" on" if active else ""}" href="/events?{urlencode({"hours": ctx.hours, **({} if active else params)})}">{_e(lbl)}</a>'
             for lbl, params, active in presets)
@@ -516,9 +516,9 @@ def events_page(ctx: Ctx, rows: list[dict[str, Any]], total: int, filters: dict[
     prev = f'<a href="{_e(ctx.here(page=page - 1))}">← {t("newer", "daha yeni")}</a>' if page > 1 else ""
     nxt = f'<a href="{_e(ctx.here(page=page + 1))}">{t("older", "daha eski")} →</a>' if page < pages else ""
     pager = f'<div class="pager">{prev}<span>{t(f"page {page} of {pages} · {total} events", f"sayfa {page}/{pages} · {total} olay")}</span>{nxt}</div>'
-    body = f'<div class="grid">{_panel(t("Event log", "Olay günlüğü"), search_form + qchips + note + feed(ctx, rows, per_page) + pager, "c12", t(f"{total} matching", f"{total} eşleşme"))}</div>'
+    body = f'<div class="grid">{_panel(t("Event log", "Olay kayıtları"), search_form + qchips + note + feed(ctx, rows, per_page) + pager, "c12", t(f"{total} matching", f"{total} eşleşme"))}</div>'
     return shell(ctx, "events", t("Events & logs", "Olaylar ve loglar"),
-                 t("Search, filter and export the requests that scored", "Puan alan istekleri arayın, süzün ve dışa aktarın"), body)
+                 t("Search, filter and export the requests that scored", "Puan alan istekleri arayın, filtreleyin ve dışa aktarın"), body)
 
 
 def clients_page(ctx: Ctx, s: dict[str, Any], subnets: list[dict[str, Any]] | None = None,
@@ -535,7 +535,7 @@ def clients_page(ctx: Ctx, s: dict[str, Any], subnets: list[dict[str, Any]] | No
             sub_html = (f"<div class='scroll'><table><thead><tr><th>{t('Subnet', 'Alt ağ')}</th>"
                         f"<th>{t('IPs', 'IP')}</th><th>{t('Blocked', 'Engelli')}</th><th>{t('Countries', 'Ülkeler')}</th>"
                         f"<th>{t('Classes', 'Sınıflar')}</th></tr></thead><tbody>{srows}</tbody></table></div>")
-        fp_html = _empty(t("No rotating-IP header fingerprint clusters detected.", "Dönen IP'li başlık parmak izi kümesi görülmedi."))
+        fp_html = _empty(t("No rotating-IP header fingerprint clusters detected.", "IP değiştirip aynı parmak izini kullanan istemci görülmedi."))
         if fingerprints:
             frows = "".join(
                 f"<tr><td class='mono'>{_e(f['hfp'])}"
@@ -543,10 +543,10 @@ def clients_page(ctx: Ctx, s: dict[str, Any], subnets: list[dict[str, Any]] | No
                 f"<td class='num'>{f['ips']}</td><td class='num'>{f['events']}</td><td class='num'>{f['refused'] or 0}</td></tr>"
                 for f in fingerprints[:10])
             fp_html = (f"<div class='scroll'><table><thead><tr><th>{t('Fingerprint', 'Parmak izi')}</th><th>{t('Distinct IPs', 'Farklı IP')}</th>"
-                       f"<th>{t('Events', 'Olay')}</th><th>{t('Refused', '403')}</th></tr></thead><tbody>{frows}</tbody></table></div>")
+                       f"<th>{t('Events', 'Olay')}</th><th>{t('Blocked', 'Engellenen')}</th></tr></thead><tbody>{frows}</tbody></table></div>")
         extra = (f'<div class="grid">'
-                 f'{_panel(t("Coordinated subnet campaigns", "Koordineli alt ağ kampanyaları"), sub_html, "c6", t("≥3 suspect/blocked IPs", "≥3 şüpheli/engelli IP"))}'
-                 f'{_panel(t("Header fingerprint clusters", "Başlık parmak izi kümeleri"), fp_html, "c6", t("shared HTTP fingerprint", "ortak HTTP parmak izi"))}'
+                 f'{_panel(t("Coordinated subnet campaigns", "Koordineli alt ağ saldırıları"), sub_html, "c6", t("≥3 suspect/blocked IPs", "≥3 şüpheli/engelli IP"))}'
+                 f'{_panel(t("Header fingerprint clusters", "Ortak HTTP parmak izleri"), fp_html, "c6", t("shared HTTP fingerprint", "aynı parmak izi, farklı IP’ler"))}'
                  f'</div>')
     body = f'{extra}<div class="grid">{_panel(t("Clients above the watch level", "İzleme düzeyinin üstündeki istemciler"), actors(ctx, s, 50), "c12", t("top 50 by score", "puana göre ilk 50"))}</div>'
     return shell(ctx, "clients", t("Clients", "İstemciler"),
@@ -556,7 +556,7 @@ def clients_page(ctx: Ctx, s: dict[str, Any], subnets: list[dict[str, Any]] | No
 def client_page(ctx: Ctx, ip: str, c: dict[str, Any] | None, state: dict[str, Any]) -> str:
     acts = []
     if state.get("crawler"):
-        acts.append(f'<span class="chip on">{_e(t("verified crawler: ", "doğrulanmış tarayıcı: ") + state["crawler"])}</span>'
+        acts.append(f'<span class="chip on">{_e(t("verified crawler: ", "doğrulanmış bot: ") + state["crawler"])}</span>'
                     f'<span class="muted small">{t("its requests are not scored any more", "istekleri artık puanlanmıyor")}</span>')
     if state["allowed"]:
         acts.append(f'<span class="chip on">{t("on the allow list", "izin listesinde")}</span>')
@@ -569,7 +569,7 @@ def client_page(ctx: Ctx, ip: str, c: dict[str, Any] | None, state: dict[str, An
     if state["blocked_until"]:
         until = (t("for good", "süresiz") if state["blocked_until"] > ctx.now + 3e8
                  else _t(state["blocked_until"], "%d.%m.%Y %H:%M"))
-        acts.append(f'<span class="chip off">{t("hand-blocked until", "elle engelli:")} {_e(until)}</span>')
+        acts.append(f'<span class="chip off">{t("hand-blocked until", "elle engellendi, bitiş:")} {_e(until)}</span>')
         acts.append(form(ctx, "unblock", t("Lift the block", "Engeli kaldır"), fields={"value": ip}, cls="btn"))
     else:
         opts = "".join(f'<option value="{h}">{_e(t(*lab))}</option>' for h, lab in BLOCK_FOR)
@@ -584,7 +584,7 @@ def client_page(ctx: Ctx, ip: str, c: dict[str, Any] | None, state: dict[str, An
             f"Shared address ({_e(state['shared'])}): many unrelated clients arrive from it. Points do not add up here; "
             "in block mode each request is refused or passed on its own. Blocking it by hand locks all of them out.",
             f"Ortak adres ({_e(state['shared'])}): birbiriyle ilgisiz birçok istemci buradan gelir. Burada puan birikmez; "
-            "engelleme modunda her istek tek başına reddedilir ya da geçer. Elle engellersen hepsini kapatırsın.")
+            "engelleme modunda her istek tek başına reddedilir ya da geçer. Elle engellerseniz hepsini kapatırsınız.")
             + "</p>") + actions
     if c is None:
         info = _empty(t("No scored request from this address in the last 30 days.",
@@ -637,9 +637,29 @@ def rules_page(ctx: Ctx, rules: list[dict[str, Any]], sites: dict[str, dict[str,
 
 def _kind_label(kind: str) -> str:
     return {"browser": t("browser (or posing as one)", "tarayıcı (ya da öyle görünen)"), "empty": t("no User-Agent", "User-Agent yok"),
-            "crawler": t("verified crawler", "doğrulanmış arama tarayıcısı"), "preview": t("link preview", "bağlantı önizlemesi"),
-            "bot": t("other declared bot", "kendini bot diye tanıtan"), "scanner": t("attack tool", "saldırı aracı"),
-            "headless": t("headless browser", "başsız tarayıcı"), "other": t("other", "diğer")}.get(kind, kind)
+            "crawler": t("verified crawler", "doğrulanmış bot"), "preview": t("link preview", "bağlantı önizlemesi"),
+            "bot": t("other declared bot", "diğer bot"), "scanner": t("attack tool", "saldırı aracı"),
+            "headless": t("headless browser", "arayüzsüz tarayıcı (headless)"), "other": t("other", "diğer")}.get(kind, kind)
+
+
+def _change(action: str) -> str:
+    """The name of a setting in the change history; settings.json keeps the short action id."""
+    return {
+        "mode": t("Mode", "Mod"), "allow_add": t("Added to allow list", "İzin listesine eklendi"),
+        "allow_remove": t("Removed from allow list", "İzin listesinden çıkarıldı"),
+        "block": t("Blocked by hand", "Elle engellendi"), "unblock": t("Block lifted", "Engel kaldırıldı"),
+        "clear": t("Score reset", "Puan sıfırlandı"), "site_bots": t("Bot policy", "Bot politikası"),
+        "rule": t("Rule", "Kural"), "crawler": t("Verified crawler", "Doğrulanmış bot"),
+        "previews": t("Link previews", "Bağlantı önizlemeleri"), "game": t("Game trap", "Oyun tuzağı"),
+        "tarpit": t("Endless API trap", "Sonsuz API tuzağı"),
+        "community_share": t("MirageNet community feed", "MirageNet topluluk akışı"),
+        "syslog": t("Syslog export", "Syslog dışa aktarımı"), "webhook": "Webhook",
+        "feed_approve": t("Marker approved", "İşaret onaylandı"), "feed_reject": t("Marker rejected", "İşaret reddedildi"),
+        "feed_remove": t("Marker removed", "İşaret kaldırıldı"),
+        "feed_approve_high": t("High-confidence markers approved", "Güven düzeyi yüksek işaretler onaylandı"),
+        "feed_watch": t("Repository watched", "Depo izlemeye alındı"),
+        "feed_ignore": t("Repository ignored", "Depo yok sayıldı"),
+    }.get(action, action)
 
 
 def _traffic(rows: list[dict[str, Any]]) -> str:
@@ -649,39 +669,39 @@ def _traffic(rows: list[dict[str, Any]]) -> str:
     def n(v: int) -> str:
         return f"<td class='num'>{f'{v:,}'.replace(',', '.') if lang() == 'tr' else f'{v:,}'}</td>"
     cols = ("requests", "refused", "limited", "c1", "c100", "c1000", "c10000")
-    heads = ["Site", t("Client", "İstemci"), t("Requests", "İstek"), t("Refused", "Reddedilen"), t("Rate limited", "Hız sınırına takılan"),
-             t("Clients", "İstemci/gün"), "≥ 100", "≥ 1.000" if lang() == "tr" else "≥ 1,000", "≥ 10.000" if lang() == "tr" else "≥ 10,000"]
+    heads = ["Site", t("Client type", "İstemci türü"), t("Requests", "İstek"), t("Blocked", "Engellenen"), t("Rate limited", "Hız sınırına takılan"),
+             t("Clients", "İstemci"), "≥ 100", "≥ 1.000" if lang() == "tr" else "≥ 1,000", "≥ 10.000" if lang() == "tr" else "≥ 10,000"]
     body = "".join(f"<tr><td class='mono'>{_e(r['site'])}</td><td>{_e(_kind_label(r['kind']))}</td>"
                    + "".join(n(r[c]) for c in cols) + "</tr>" for r in rows)
     since = min(r["since"] for r in rows)
     since = f"{since[8:]}.{since[5:7]}.{since[:4]}"
     note = t(f"Every request since {since}, also those that scored nothing. The last four columns add up each day's "
-             "clients: all, and those that made at least that many requests in one day. Addresses are not kept.",
+             "clients: all, and those that made at least that many requests in one day. Addresses are not kept, and the allow list is not counted.",
              f"{since} tarihinden beri, puan almayanlar dahil bütün istekler. Son dört sütun her günün istemcilerini toplar: hepsi ve bir günde en az o "
-             "kadar istek yapanlar. IP adresleri saklanmaz; kendi ağınız sayılmaz.")
+             "kadar istek yapanlar. IP adresleri saklanmaz, izin listesindekiler sayılmaz.")
     return (f"<p class='note'>{note}</p><div class='scroll'><table><thead><tr>"
             + "".join(f"<th>{h}</th>" for h in heads) + f"</tr></thead><tbody>{body}</tbody></table></div>")
 
 
 def bots_page(ctx: Ctx, sites: dict[str, dict[str, Any]], crawlers: list[dict[str, Any]], previews: bool,
               crawl_file: dict[str, Any], traffic: list[dict[str, Any]]) -> str:
-    policies = [("block", t("refuse all bots", "tüm botları reddet")),
-                ("hostile", t("refuse hostile only", "yalnız kötü niyetlileri reddet")),
+    policies = [("block", t("block all bots", "tüm botları engelle")),
+                ("hostile", t("block hostile only", "yalnız kötü niyetlileri engelle")),
                 ("allow", t("allow bots", "botlara izin ver"))]
     names = dict(policies)
     site_rows = "".join(
         f"<tr><td class='mono'>{_e(n)}<div class='sub'>{_e(', '.join(v['hosts']))}</div></td>"
         f"<td>{choice(ctx, 'site_bots', v['bots'], {'site': n}, policies)}</td>"
         f"<td class='muted'>{_e(t('config: ', 'yapılandırma: ') + names[v['base_bots']])}</td></tr>" for n, v in sites.items())
-    site_tbl = ("<p class='note'>" + t("On a site that refuses bots, every client whose User-Agent says it is automated is "
+    site_tbl = ("<p class='note'>" + t("On a site that blocks bots, every client whose User-Agent says it is automated is "
                                        "refused in block mode, except the crawlers and previews below, and so is every request for .env, .git or an admin panel. Use "
-                                       "“hostile only” for an API, whose real clients are programs too: curl, Python and "
+                                       "“block hostile only” for an API, whose real clients are programs too: curl, Python and "
                                        "an empty User-Agent pass; attack tools, copies of a crawler and requests for "
                                        ".env, .git or admin panels do not.",
-                                       "Botları reddeden bir sitede, User-Agent'ı otomatik olduğunu söyleyen her istemci "
-                                       "engelleme modunda reddedilir. Aşağıdaki tarayıcılar ve önizlemeler hariç. .env, .git ya da yönetim paneli arayan her istek de reddedilir. API "
-                                       "için “yalnız kötü niyetlileri reddet”i seçin, onun gerçek istemcileri de program: "
-                                       "curl, Python ve boş User-Agent geçer; saldırı araçları, sahte arama motorları ve "
+                                       "Botları engelleyen bir sitede, aşağıdaki doğrulanmış botlar ve bağlantı önizlemeleri dışında, User-Agent'ında "
+                                       "bot ya da program olduğunu yazan her istemci engelleme modunda reddedilir. .env, .git ya da yönetim paneli "
+                                       "arayan istekler de reddedilir. API için “yalnız kötü niyetlileri engelle”yi seçin, çünkü API'nin gerçek istemcileri de programdır: "
+                                       "curl, Python ve boş User-Agent geçer; saldırı araçları, doğrulanmış bir botu taklit edenler ve "
                                        ".env, .git ya da yönetim paneli arayanlar geçmez.") + "</p>"
                 f"<div class='scroll'><table><thead><tr><th>Site</th><th>{t('Bot policy', 'Bot politikası')}</th><th></th></tr></thead><tbody>{site_rows}</tbody></table></div>")
     ranges_ = crawl_file.get("ranges") or {}
@@ -701,21 +721,21 @@ def bots_page(ctx: Ctx, sites: dict[str, dict[str, Any]], crawlers: list[dict[st
                          f"ters DNS ({', '.join(c['rdns'])}): {confirmed} doğrulanmış"))
         crow.append(f"<tr><td><b>{_e(c['name'])}</b><div class='sub mono' style='max-width:460px;word-break:break-all'>{_e(c['user_agent'])}</div></td>"
                     f"<td class='muted small'>{'<br>'.join(_e(h) for h in how)}</td>"
-                    f"<td>{toggle(ctx, 'crawler', c['on'], {'name': c['name']}, t('passes', 'geçer'), t('refused', 'reddedilir'))}</td></tr>")
+                    f"<td>{toggle(ctx, 'crawler', c['on'], {'name': c['name']}, t('passes', 'geçer'), t('blocked', 'engellenir'))}</td></tr>")
     crawl_tbl = ("<p class='note'>" + t("A crawler passes only from its operator's own addresses and is never scored, on any "
                                         "site. A copy of its User-Agent from elsewhere is a declared bot.",
-                                        "Bir tarayıcı yalnızca kendi şirketinin adreslerinden geçer ve hiçbir sitede "
-                                        "puanlanmaz. User-Agent'ını başka yerden kopyalayan sıradan bot sayılır.") + "</p>"
-                 f"<div class='scroll'><table><thead><tr><th>{t('Crawler', 'Tarayıcı')}</th><th>{t('Verified by', 'Doğrulama')}</th><th></th></tr></thead><tbody>{''.join(crow)}</tbody></table></div>")
-    prev = (f"<div class='body rowact'>{toggle(ctx, 'previews', previews, {}, t('pass', 'geçer'), t('refused', 'reddedilir'))}"
+                                        "Doğrulanmış bir bot yalnızca kendi şirketinin adreslerinden geçer ve hiçbir sitede "
+                                        "puanlanmaz. User-Agent'ını başka bir adresten kullanan, sıradan bot sayılır.") + "</p>"
+                 f"<div class='scroll'><table><thead><tr><th>{t('Crawler', 'Bot')}</th><th>{t('Verified by', 'Doğrulama')}</th><th></th></tr></thead><tbody>{''.join(crow)}</tbody></table></div>")
+    prev = (f"<div class='body rowact'>{toggle(ctx, 'previews', previews, {}, t('pass', 'geçer'), t('blocked', 'engellenir'))}"
             f"<span class='muted small'>{t('Telegram, WhatsApp, Slack, Discord, X, Facebook, LinkedIn, Mastodon… fetch the one page someone shared.', 'Telegram, WhatsApp, Slack, Discord, X, Facebook, LinkedIn, Mastodon… yalnızca paylaşılan sayfayı çeker.')}</span></div>")
     updated = crawl_file.get("updated")
     body = f"""<div class="grid">{_panel(t("Sites", "Siteler"), site_tbl, "c12", "")}</div>
-<div class="grid start">{_panel(t("Verified crawlers", "Doğrulanmış tarayıcılar"), crawl_tbl, "c8", t("list updated: ", "liste güncellendi: ") + _ago(updated, ctx.now))}
+<div class="grid start">{_panel(t("Verified crawlers", "Doğrulanmış botlar"), crawl_tbl, "c8", t("list updated: ", "liste güncellendi: ") + _ago(updated, ctx.now))}
 {_panel(t("Link previews", "Bağlantı önizlemeleri"), prev, "c4", "")}</div>
 <div class="grid">{_panel(t("Traffic by kind of client", "İstemci türüne göre trafik"), _traffic(traffic), "c12", t("last 14 days", "son 14 gün"))}</div>"""
-    return shell(ctx, "bots", t("Bots & crawlers", "Botlar ve tarayıcılar"),
-                 t("Who may crawl the sites", "Siteleri kimler tarayabilir"), body, ranges_on=False)
+    return shell(ctx, "bots", t("Bots & crawlers", "Botlar"),
+                 t("Which bots may enter the sites", "Sitelere hangi botlar girebilir"), body, ranges_on=False)
 
 
 def settings_page(ctx: Ctx, eff: dict[str, Any], blocks: dict[str, float], history: list[dict[str, Any]],
@@ -757,7 +777,7 @@ def settings_page(ctx: Ctx, eff: dict[str, Any], blocks: dict[str, float], histo
                   _empty(t("No address is blocked by hand.", "Elle engellenen adres yok.")))
                + f"<div class='body'>{addb}</div>")
     hrows = "".join(
-        f"<tr><td class='time'>{_e(_t(h['t'], '%d.%m.%Y %H:%M:%S'))}</td><td class='mono'>{_e(h['action'])}</td>"
+        f"<tr><td class='time'>{_e(_t(h['t'], '%d.%m.%Y %H:%M:%S'))}</td><td>{_e(_change(h['action']))}</td>"
         f"<td>{_e(h['detail'])}</td><td class='mono muted'>{_e(h['who'])}</td></tr>" for h in history[:50])
     hist = (f"<div class='scroll'><table class='feed'><thead><tr><th>{t('Time', 'Zaman')}</th><th>{t('Change', 'Değişiklik')}</th>"
             f"<th>{t('Detail', 'Ayrıntı')}</th><th>{t('From', 'Kaynak')}</th></tr></thead><tbody>{hrows}</tbody></table></div>"
@@ -786,7 +806,7 @@ def settings_page(ctx: Ctx, eff: dict[str, Any], blocks: dict[str, float], histo
                        for f, lab in (("cef", "CEF (SIEM)"), ("rfc5424", "RFC 5424"), ("json", "JSON")))
     lv_opts = "".join(f"<option value='{lv}'{' selected' if sl['min_level'] == lv else ''}>{_e(lab)}</option>"
                       for lv, lab in (("none", t("All scored", "Tüm puanlananlar")), ("watch", t("Watch+", "İzleme+")),
-                                      ("suspect", t("Suspect+", "Şüpheli+")), ("block", t("Block only", "Yalnız Engel"))))
+                                      ("suspect", t("Suspect+", "Şüpheli+")), ("block", t("Block only", "Yalnız engel"))))
     sl_hidden = "".join(f'<input type="hidden" name="{k}" value="{_e(v)}">'
                         for k, v in (("do", "syslog"), ("token", ctx.token), ("back", ctx.here())))
     sl_form = (
@@ -834,7 +854,7 @@ def settings_page(ctx: Ctx, eff: dict[str, Any], blocks: dict[str, float], histo
             "Pushes a signed JSON POST (X-AgentMirage-Signature: sha256=...) immediately on ip.blocked and ip.unblocked "
             "for instant Cloudflare, AWS WAF, firewall API, or SOAR (n8n / Shuffle) automation.",
             "Bir IP engellendiğinde (ip.blocked) veya engeli kalktığında (ip.unblocked) imzalı JSON POST gönderir "
-            "(X-AgentMirage-Signature: sha256=...). Cloudflare, AWS WAF, firewall API veya SOAR (n8n / Shuffle) için.") + "</p>"
+            "(X-AgentMirage-Signature: sha256=...). Cloudflare, AWS WAF, güvenlik duvarı API'si veya SOAR (n8n / Shuffle) için.") + "</p>"
     )
 
     # -- API tarpit, MirageNet and metrics
@@ -859,7 +879,7 @@ def settings_page(ctx: Ctx, eff: dict[str, Any], blocks: dict[str, float], histo
     body = f"""<div class="grid">{_panel(t("Mode", "Mod"), mode, "c6", "")}{_panel("Telegram", tg, "c6", "")}</div>
 <div class="grid">{_panel(t("Traps, sharing and metrics", "Tuzaklar, paylaşım ve ölçümler"), adv, "c12", "")}</div>
 <div class="grid">{_panel(t("Syslog / SIEM export", "Syslog / SIEM dışa aktarımı"), sl_form, "c12", t("UDP/TCP · CEF / RFC 5424 / JSON", "UDP/TCP · CEF / RFC 5424 / JSON"))}</div>
-<div class="grid">{_panel(t("Active response webhook", "Anlık engelleme webhook'u"), wh_form, "c12", t("HTTP POST · HMAC-SHA256", "HTTP POST · HMAC-SHA256"))}</div>
+<div class="grid">{_panel(t("Active response webhook", "Engel bildirimi webhook'u"), wh_form, "c12", t("HTTP POST · HMAC-SHA256", "HTTP POST · HMAC-SHA256"))}</div>
 <div class="grid">{_panel(t("Allow list", "İzin listesi"), allow, "c6", "")}{_panel(t("Blocked by hand", "Elle engellenenler"), blocked, "c6", "")}</div>
 <div class="grid">{_panel(t("Change history", "Değişiklik geçmişi"), hist, "c12", t("last 50", "son 50"))}</div>"""
     return shell(ctx, "settings", t("Settings & SIEM", "Ayarlar ve SIEM"),
@@ -895,14 +915,14 @@ def proposals_page(ctx: Ctx, data: dict[str, Any], seen: dict[str, int], impact:
     # -- summary tiles
     tiles = [
         (t("Waiting", "Karar bekleyen"), len(pending),
-         t(f"{high} high, {len(pending) - high} medium", f"{high} yüksek, {len(pending) - high} orta güvenli"), ""),
+         t(f"confidence: {high} high, {len(pending) - high} medium", f"güven düzeyi: {high} yüksek, {len(pending) - high} orta"), ""),
         (t("Approved markers", "Onaylanan işaret"), len(active), t("applied by the proxy", "proxy uyguluyor"), ""),
         (t("Caught requests", "Yakalanan istek"), impact["requests"], t(f"recorded · {rng}", f"kayıtlı · {rng}"), ""),
-        (t("Refused", "Reddedilen"), impact["refused"],
+        (t("Blocked", "Engellenen"), impact["refused"],
          t(f"requests from {impact['ips']} IPs", f"istek, {impact['ips']} IP'den"), ""),
         (t("Watched sources", "İzlenen kaynak"), len(data.get("repos") or {}),
          t(f"last scan {_ago(data.get('last_run'), ctx.now)}", f"son tarama {_ago(data.get('last_run'), ctx.now)}"), ""),
-        (t("New candidates", "Yeni çatı adayı"), len(cands), t("GitHub repositories", "GitHub deposu"), ""),
+        (t("New candidates", "Yeni çerçeve adayı"), len(cands), t("GitHub repositories", "GitHub deposu"), ""),
     ]
     kpi = kpi_strip(tiles)
 
@@ -925,7 +945,7 @@ def proposals_page(ctx: Ctx, data: dict[str, Any], seen: dict[str, int], impact:
                   "“Suspect” 60 and “Watch” 25 only add to the client's score. "
                   "“Seen” counts clients in the recorded (scored) requests of the last 30 days whose User-Agent "
                   "contains the marker: ordinary visitors are not recorded, so 0 does not prove it is harmless.",
-                  "İşaretler yayımlanmış gösterge listelerinden ve çatı depolarına gelen yeni commit'lerin eklediği "
+                  "İşaretler yayımlanmış gösterge listelerinden ve çerçeve depolarına gelen yeni commit'lerin eklediği "
                   "satırlardan gelir. Sabit kalıplarla okunur; burada onaylamadan hiçbiri uygulanmaz. "
                   "“Engelle”, işareti taşıyan isteğe 100 puan verir; engelleme modunda istek hemen reddedilir. "
                   "“Şüpheli” 60, “İzle” 25 puan verir ve yalnızca istemcinin puanına eklenir. "
@@ -968,11 +988,11 @@ def proposals_page(ctx: Ctx, data: dict[str, Any], seen: dict[str, int], impact:
         for p in sorted(pending, key=lambda p: (p["confidence"] != "high", p["framework"], p["value"].lower())))
     bulk = (f"<div class='body rowact'>"
             + form(ctx, "feed_approve_high", t(f"Approve all {high} high-confidence markers (Block)",
-                                                f"Yüksek güvenli {high} işaretin hepsini onayla (Engelle)"), cls="btn small danger")
-            + f"<span class='muted small'>{t('Medium ones stay here for one by one.', 'Orta güvenliler tek tek karar için burada kalır.')}</span></div>"
+                                                f"Güven düzeyi yüksek {high} işaretin hepsini onayla (Engelle)"), cls="btn small danger")
+            + f"<span class='muted small'>{t('Medium ones stay here to be decided one by one.', 'Orta düzeydekiler tek tek karar için burada kalır.')}</span></div>"
             if high else "")
     ptbl = bulk + (_box(f"<table><thead><tr><th>{t('User-Agent contains', 'User-Agent şunu içerir')}</th>"
-                        f"<th>{t('Framework', 'Çatı')}</th><th>{t('Source', 'Kaynak')}</th><th>{t('Confidence', 'Güven')}</th>"
+                        f"<th>{t('Framework', 'Çerçeve')}</th><th>{t('Source', 'Kaynak')}</th><th>{t('Confidence', 'Güven düzeyi')}</th>"
                         f"<th>{t('Seen', 'Görülen')}</th><th></th></tr></thead><tbody>{prow}</tbody></table>")
                    if prow else _empty(t("Nothing waits for a decision.", "Karar bekleyen öneri yok.")))
 
@@ -990,7 +1010,7 @@ def proposals_page(ctx: Ctx, data: dict[str, Any], seen: dict[str, int], impact:
         f"<td class='num'>{_e(p.get('score'))}</td>{caught_cell(p)}"
         f"<td>{form(ctx, 'feed_remove', t('Remove', 'Kaldır'), fields={'id': p['id']}, cls='btn small')}</td></tr>"
         for p in active)
-    atbl = (_box(f"<table><thead><tr><th>{t('Marker', 'İşaret')}</th><th>{t('Framework', 'Çatı')}</th>"
+    atbl = (_box(f"<table><thead><tr><th>{t('Marker', 'İşaret')}</th><th>{t('Framework', 'Çerçeve')}</th>"
                  f"<th>{t('Points', 'Puan')}</th><th>{t('Caught', 'Yakalanan')}</th><th>IP</th>"
                  f"<th>{t('Last', 'Son')}</th><th></th></tr></thead><tbody>{arow}</tbody></table>") if arow else
             _empty(t("No marker approved here yet.", "Buradan henüz işaret onaylanmadı.")))
@@ -1000,13 +1020,13 @@ def proposals_page(ctx: Ctx, data: dict[str, Any], seen: dict[str, int], impact:
         f"<tr><td>{_out_link('https://github.com/' + c['repo'], c['repo'])}"
         f"<div class='sub' style='max-width:460px'>{_e(c.get('description'))}</div></td>"
         f"<td class='num'>{_e(c.get('stars'))}</td><td class='muted'>{_e(c.get('pushed'))}</td>"
-        f"<td><div class='rowact'>{form(ctx, 'feed_watch', t('Watch repo', 'Depoyu izle'), fields={'id': c['repo']}, cls='btn small primary', title=t('Read its new commits from the next scan on', 'Bir sonraki taramadan itibaren yeni commitlerini oku'))}"
+        f"<td><div class='rowact'>{form(ctx, 'feed_watch', t('Watch repo', 'Depoyu izle'), fields={'id': c['repo']}, cls='btn small primary', title=t('Read its new commits from the next scan on', 'Bir sonraki taramadan itibaren yeni commit’lerini oku'))}"
         f"{form(ctx, 'feed_ignore', t('Ignore', 'Yok say'), fields={'id': c['repo']}, cls='btn small')}</div></td></tr>"
         for c in sorted(cands, key=lambda c: -int(c.get("stars") or 0)))
     ctbl = ("<p class='note'>" + t("GitHub repositories that look like new AI attack frameworks and are not watched "
                                    "yet. “Watch repo” adds the repository to the daily scan, so markers its new "
                                    "commits add come to this page as proposals. Nothing is blocked by it.",
-                                   "Yeni bir yapay zekâ saldırı çatısına benzeyen ve henüz izlenmeyen GitHub depoları. "
+                                   "Yeni bir YZ saldırı çerçevesine benzeyen ve henüz izlenmeyen GitHub depoları. "
                                    "“Depoyu izle” depoyu günlük taramaya ekler; yeni commit'lerinin eklediği işaretler "
                                    "bu sayfaya öneri olarak gelir. Bu düğme hiçbir şeyi engellemez.") + "</p>"
             + (_box(f"<table><thead><tr><th>{t('Repository', 'Depo')}</th><th>★</th>"
@@ -1021,16 +1041,16 @@ def proposals_page(ctx: Ctx, data: dict[str, Any], seen: dict[str, int], impact:
         f"<tr><td class='mono' style='word-break:break-all;max-width:420px'>{_e(p['value'])}</td><td>{_e(p['framework'])}</td>"
         f"<td class='muted small'>{_e(p.get('reason'))}</td></tr>" for p in filtered[:200])
     ftbl = (f"<details class='more'><summary>{t(f'Show {len(filtered)} filtered findings', f'Elenen {len(filtered)} bulguyu göster')}</summary>"
-            f"<p class='note'>{t('Too generic to be a safe marker; these can not be approved.', 'Güvenli bir işaret olamayacak kadar genel; onaylanamazlar.')}</p>"
+            f"<p class='note'>{t('Too generic to be a safe marker; these cannot be approved.', 'Güvenli bir işaret olamayacak kadar genel; onaylanamazlar.')}</p>"
             + _box(f"<table><tbody>{frow}</tbody></table>") + "</details>" if frow else
             _empty(t("Nothing filtered.", "Elenen yok.")))
 
     body = f"""{kpi}
 <div class="grid">{_panel(t("Requests caught by approved markers", "Onaylanan işaretlerin yakaladığı istekler"), caught, "c12", t(f"newest first · {rng}", f"en yenisi üstte · {rng}"))}</div>
 <div class="grid">{_panel(t("Waiting for a decision", "Karar bekleyenler"), ptbl, "c12", str(len(pending)))}</div>
-<div class="grid">{_panel(t("Approved markers", "Onaylanan işaretler"), atbl, "c7", t(f"caught in {rng}", f"yakalanan: {rng}"))}{_panel(t("New framework candidates", "Yeni çatı adayları"), ctbl, "c5", str(len(cands)))}</div>
+<div class="grid">{_panel(t("Approved markers", "Onaylanan işaretler"), atbl, "c7", t(f"caught in {rng}", f"yakalanan: {rng}"))}{_panel(t("New framework candidates", "Yeni çerçeve adayları"), ctbl, "c5", str(len(cands)))}</div>
 <div class="grid">{_panel(t("Feed watcher", "Kaynak izleyici"), status, "c6", "")}{_panel(t("Filtered out", "Elenenler"), ftbl, "c6", "")}</div>"""
     return shell(ctx, "proposals", t("Proposals", "Öneriler"),
                  t("New AI attack framework markers from published sources; nothing applies until approved",
-                   "Yayımlanmış kaynaklardan yeni yapay zekâ saldırı çatısı işaretleri; onaylanmadan uygulanmaz"),
+                   "Yayımlanmış kaynaklardan yeni YZ saldırı çerçevesi işaretleri; onaylanmadan uygulanmaz"),
                  body)

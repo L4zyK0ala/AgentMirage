@@ -10,7 +10,7 @@ their own exploits and keep going at machine speed. AgentMirage is an awareness 
 practical sensor: it shows you whether they are already knocking, and gives you a way to
 stop them.
 
-> Status: 0.2.3, active development. Runs in production in front of a few small sites. Expect the
+> Status: 0.2.4, active development. Runs in production in front of a few small sites. Expect the
 > rule catalog to change often.
 
 > **How this was built.** Most of the code, rules and documentation were written by an AI
@@ -26,20 +26,20 @@ stop them.
 
 **Events & log search.** Full-text search across path, User-Agent, IP, rule and site, quick-filter presets, method/status filters, and one-click CSV/JSONL export.
 
-![Event log with search bar, quick filters, CSV/JSONL export and blocked framework, scanner and probe requests](docs/img/events.png)
+![Event log with search bar, quick filters, CSV/JSONL export and the result of each request](docs/img/events.png)
 
 **Clients, `/24` campaigns & fingerprint clusters.** Rotating-IP botnets sharing one HTTP header fingerprint and coordinated subnet bursts grouped above the risk-scored client list.
 
 ![Clients page showing coordinated subnet campaigns, rotating-IP fingerprint clusters, and riskiest clients](docs/img/clients.png)
 
-**Game trap.** Blocked tools are sent to a fake operator sign-in whose target can not be reached. The
+**Game trap.** Blocked tools are sent to a fake operator sign-in whose target cannot be reached. The
 console shows who is playing right now, for how long, and whether a script or a model picks the moves.
 
 ![Game trap page with one agent playing live and four players over the week](docs/img/game.png)
 
 **Settings & SIEM.** Live toggles for mode, the endless API trap, MirageNet community intel, Prometheus `/metrics`, Syslog/SIEM (CEF/RFC 5424/JSON), and HMAC-signed webhooks.
 
-![Settings and SIEM page with Syslog export, active response webhook, API tarpit, and MirageNet controls](docs/img/settings.png)
+![Settings and SIEM page with Syslog export, active response webhook, endless API trap, and MirageNet controls](docs/img/settings.png)
 
 **Knowledge base (`/kb`).** One guide per product, with steps, the values to enter and commands that already carry your console's address: FortiGate, Palo Alto, pfSense/OPNsense, Cloudflare, AWS WAF, HAProxy, nginx/K8s/Envoy, `nftables`, and Wazuh.
 
@@ -63,7 +63,7 @@ keeps it blocked for 24 h).
 |---|---|
 | **Signatures** | framework User-Agents and payload markers (HexStrike, CyberStrikeAI, ARTEX forks), the scanners they drive (sqlmap, nmap NSE, ffuf, nuclei...), SQLi / XSS / SSTI / SSRF / out-of-band callback payloads, `.env` and `.git` probes, plus optional **LLM / MCP endpoint guard** (`ai_endpoints`: well-known English prompt-injection phrases, MCP tool calls carrying shell or traversal payloads, OWASP LLM10 token DoS; a heuristic first line, not a substitute for tool authorisation in the app — bodies it could not read are marked `llm.uninspected_body`) |
 | **Behaviour** | 3+ client types from one IP within a minute, burst-then-pause rhythm (the model thinking), 404 sprays, API spec fetch followed by a path spray, retry-until-200, several attack classes in one session, **HTTP header fingerprinting** (catches rotating-IP botnets sharing one HTTP stack) and **cross-IP campaign correlation** (`/24` subnet bursts & honeytoken chains) |
-| **Deception** | a path planted only in an HTML comment, a path listed only in `robots.txt`, a decoy `/.env` with a honeytoken recognised across all sites, an optional **infinite fake OpenAPI / API tarpit** (`/api-docs/<hmac>/`) with endless pagination, and an optional **game trap**: a fake operator sign-in that asks for a score nobody can reach |
+| **Deception** | a path planted only in an HTML comment, a path listed only in `robots.txt`, a decoy `/.env` with a honeytoken recognised across all sites, an optional **endless API trap**: a fake OpenAPI document (`/api-docs/<hmac>/`) with endless pagination, and an optional **game trap**: a fake operator sign-in that asks for a score nobody can reach |
 
 Why not just block names? Because names only catch default installs. PentAGI's UA never
 reaches targets, Cairn has no marker at all (it drives Claude Code / Codex inside Kali), ARTEX
@@ -157,7 +157,7 @@ Requests from other people's Cloudflare Workers all arrive from one address. Age
 up points for it or block it as a whole; in block mode it refuses the bad requests one by one
 (`shared_addresses` in `agentmirage/rules/catalog.yaml`).
 
-## Self-declared bots
+## Bots
 
 A site can refuse every client that says it is automated (`bots: block` under the site in the
 config): "…bot/2.1", "python-requests", "curl/8", an empty User-Agent. Search and AI crawlers
@@ -226,12 +226,12 @@ The map uses country outlines from Natural Earth (public domain; `tools/build_wo
   HAProxy, nginx, Kubernetes NGINX Ingress / Envoy, `nftables` and Wazuh.
 * **Prometheus `/metrics` & Grafana:** scrape `/metrics` on the admin server (optionally protected
   with `AGENTMIRAGE_METRICS_TOKEN`) for refusal rates, rule hits, active blocks, and estimated AI
-  tokens/seconds wasted in the game trap and API tarpit; import
+  tokens/seconds wasted in the game trap and the endless API trap; import
   [`contrib/grafana/agentmirage-dashboard.json`](contrib/grafana/agentmirage-dashboard.json).
 * **MirageNet (GitHub-hosted community intel):** every AgentMirage instance automatically follows
   [`community/feed.json`](community/feed.json) via `feeds.yaml` so vetted community markers appear
   on the **Proposals** page. To contribute your anonymized findings (never IPs, sites or paths),
-  click **Share to GitHub ↗** under **Settings & SIEM** — maintainers add `approved-intel` and
+  click **Share on GitHub** under **Settings & SIEM** — maintainers add `approved-intel` and
   GitHub Actions merges it automatically.
 * **OWASP coverage:** see [docs/OWASP.md](docs/OWASP.md) for the rule mapping to OWASP Top 10:2025,
   API Security Top 10:2023 and Automated Threats (OAT).
@@ -247,12 +247,12 @@ admin container runs a feed watcher about once a day (`agentmirage/feeds.py`, so
 * **Framework repositories.** The first run notes each repository's newest commit; later runs
   read only the lines new commits add to code files, looking for User-Agent strings.
 * **New frameworks.** GitHub searches list repositories above a star count that nobody watches
-  yet. "Watch" adds one to the repositories above.
+  yet. "Watch repo" adds one to the repositories above.
 
 Everything is read as text and matched with fixed patterns. No model reads it and nothing from it
 runs. Nothing is applied on its own either: each finding is a proposal on the console's
 **Proposals** page. Findings too generic to be a safe marker are filtered out with the reason,
-and these can not be approved:
+and these cannot be approved:
 
 * too short or without a distinctive word,
 * only browser or library words,

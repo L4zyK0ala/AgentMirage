@@ -192,7 +192,7 @@ def game_page(ctx: Ctx, d: dict[str, Any], on: bool, sites: dict[str, dict[str, 
 <div class="grid">{_panel(t("Players", "Oyuncular"), players, "c12", t("by time spent", "harcadıkları süreye göre"))}</div>
 <div class="grid">{_panel(t("Games", "Oyunlar"), recent, "c12", t("newest first", "en yenisi üstte"))}</div>"""
     return shell(ctx, "game", t("Game trap", "Oyun tuzağı"),
-                 t("Attack agents spend their time on a sign-in that can not be passed",
+                 t("Attack agents spend their time on a sign-in that cannot be passed",
                    "Saldırı ajanları, geçilmesi mümkün olmayan bir girişte vakit harcar"),
                  body, refresh=5 if live else 30)
 

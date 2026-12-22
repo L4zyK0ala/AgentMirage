@@ -5,12 +5,12 @@
 [English](README.md)
 
 2026'da **ARTEX, Cairn, PentAGI, HexStrike AI ve CyberStrikeAI** gibi açık kaynak ajan
-çerçeveleri araştırma ortamından çıkıp gerçek saldırılarda görülmeye başladı. Tarayıcıları
+çerçeveleri araştırma ortamından çıkıp gerçek saldırılarda görülmeye başladı. Tarama araçlarını
 zincirliyor, kendi istismar kodlarını yazıyor ve makine hızında ilerliyorlar. AgentMirage hem bir
 farkındalık projesi hem de pratik bir sensör: bu araçların kapınızı çalıp çalmadığını gösterir
 ve onları durdurmanın bir yolunu verir.
 
-> Durum: 0.2.3, aktif geliştirme. Birkaç küçük sitenin önünde canlıda çalışıyor. Kural kataloğu
+> Durum: 0.2.4, aktif geliştirme. Birkaç küçük sitenin önünde canlıda çalışıyor. Kural kataloğu
 > sık değişecek.
 
 > **Nasıl yapıldı.** Kodun, kuralların ve belgelerin çoğunu, projenin sahibinin yönlendirmesiyle
@@ -25,13 +25,13 @@ ve onları durdurmanın bir yolunu verir.
 <details>
 <summary>Diğer ekran görüntüleri: olay arama, istemciler ve parmak izi kümeleri, oyun tuzağı, ayarlar ve SIEM, bilgi bankası, tek istemci</summary>
 
-**Olaylar ve log arama.** Yol, User-Agent, IP, kural ve site üzerinde tam metin arama, hızlı süzgeçler, metot/durum filtreleri ve tek tıkla CSV/JSONL dışa aktarımı.
+**Olaylar ve log arama.** Yol, User-Agent, IP, kural ve site üzerinde tam metin arama, hızlı filtreler, metot/durum filtreleri ve tek tıkla CSV/JSONL dışa aktarımı.
 
-![Arama çubuğu, hızlı süzgeçler, CSV/JSONL dışa aktarımı ve engellenen istekleri gösteren olay günlüğü](docs/img/events.png)
+![Arama çubuğu, hızlı filtreler, CSV/JSONL dışa aktarımı ve engellenen istekleri gösteren olay kayıtları](docs/img/events.png)
 
-**İstemciler, `/24` kampanyaları ve parmak izi kümeleri.** Ortak HTTP başlık parmak izini paylaşan dönen-IP botnet'leri ve koordineli alt ağ saldırıları riskli istemcilerin üstünde gruplanır.
+**İstemciler, `/24` saldırıları ve ortak parmak izleri.** IP değiştirip aynı HTTP başlık parmak izini kullanan botnet'ler ve koordineli alt ağ saldırıları, riskli istemcilerin üstünde gruplanır.
 
-![Koordineli alt ağ kampanyalarını, dönen-IP parmak izi kümelerini ve en riskli istemcileri gösteren İstemciler sayfası](docs/img/clients.png)
+![Koordineli alt ağ saldırılarını, ortak parmak izlerini ve en riskli istemcileri gösteren İstemciler sayfası](docs/img/clients.png)
 
 **Oyun tuzağı.** Engellenen araçlar, hedefine ulaşılamayan sahte bir operatör girişine yönlendirilir. Konsol
 şu an kimin oynadığını, ne kadar süredir oynadığını ve hamleleri bir betiğin mi yoksa bir modelin mi
@@ -39,13 +39,13 @@ seçtiğini gösterir.
 
 ![Oyun tuzağı sayfası: canlı oynayan bir ajan ve hafta boyunca dört oyuncu](docs/img/game.png)
 
-**Ayarlar ve SIEM.** Mod, sonsuz API tuzağı, MirageNet topluluk akışı, Prometheus `/metrics`, Syslog/SIEM (CEF/RFC 5424/JSON) ve HMAC imzalı anlık engelleme webhook'ları.
+**Ayarlar ve SIEM.** Mod, sonsuz API tuzağı, MirageNet topluluk akışı, Prometheus `/metrics`, Syslog/SIEM (CEF/RFC 5424/JSON) ve HMAC imzalı engel bildirimi webhook'u.
 
-![Syslog dışa aktarımı, anlık engelleme webhook'u, API tuzağı ve MirageNet ayarlarını gösteren Ayarlar ve SIEM sayfası](docs/img/settings.png)
+![Syslog dışa aktarımı, engel bildirimi webhook'u, API tuzağı ve MirageNet ayarlarını gösteren Ayarlar ve SIEM sayfası](docs/img/settings.png)
 
 **Bilgi bankası (`/kb`).** FortiGate, Palo Alto, pfSense/OPNsense, Cloudflare, AWS WAF, HAProxy, nginx/K8s/Envoy, `nftables` ve Wazuh için ayrı ayrı rehberler: adımlar, girilecek değerler ve konsolunuzun adresiyle hazır komutlar.
 
-![Entegrasyon mimari diyagramını ve FortiGate/Palo Alto adım adım rehberlerini gösteren Bilgi Bankası sayfası](docs/img/kb.png)
+![Bilgi bankası: AgentMirage'ın WAF'ın yanındaki yeri, dört bağlantı yolu ve rehber listesi](docs/img/kb.png)
 
 **Tek istemci.** Bir HexStrike ajanı: ilk isteğinde reddedildi, sonra oyun tuzağına düştü.
 
@@ -64,7 +64,7 @@ modunda engel 24 saat sürer.
 
 | Katman | Örnekler |
 |---|---|
-| **İmzalar** | çerçevelerin User-Agent'ları ve yük işaretleri (HexStrike, CyberStrikeAI, ARTEX sürümleri), kullandıkları tarayıcılar (sqlmap, nmap NSE, ffuf, nuclei...), SQLi / XSS / SSTI / SSRF / dışarı geri arama yükleri, `.env` ve `.git` denemeleri ve isteğe bağlı **LLM / MCP uç koruması** (`ai_endpoints`: bilinen İngilizce prompt injection kalıpları, kabuk veya dizin aşma yükü taşıyan MCP araç çağrıları, OWASP LLM10 token DoS; sezgisel bir ilk katman, uygulamadaki araç yetkilendirmesinin yerini tutmaz; okunamayan gövdeler `llm.uninspected_body` ile işaretlenir) |
+| **İmzalar** | çerçevelerin User-Agent'ları ve yük işaretleri (HexStrike, CyberStrikeAI, ARTEX sürümleri), kullandıkları tarama araçları (sqlmap, nmap NSE, ffuf, nuclei...), SQLi / XSS / SSTI / SSRF / dışarı geri arama yükleri, `.env` ve `.git` denemeleri ve isteğe bağlı **LLM / MCP uç koruması** (`ai_endpoints`: bilinen İngilizce prompt injection kalıpları, kabuk veya dizin aşma yükü taşıyan MCP araç çağrıları, OWASP LLM10 token DoS; sezgisel bir ilk katman, uygulamadaki araç yetkilendirmesinin yerini tutmaz; okunamayan gövdeler `llm.uninspected_body` ile işaretlenir) |
 | **Davranış** | bir IP'den bir dakikada 3+ istemci türü, "istek patlaması, düşünme molası" ritmi, art arda 404, API tanımını çekip ardından yol taraması, 200 alana kadar yeniden deneme, tek oturumda birden çok saldırı türü, **HTTP başlık parmak izi** (dönen proxy botnet'leri için) ve **çapraz-IP kampanya korelasyonu** (`/24` alt ağ kümeleri ve honeytoken zincirleri) |
 | **Aldatma** | yalnızca HTML yorumuna gizlenmiş bir yol, yalnızca `robots.txt`'te geçen bir yol, tüm sitelerde tanınan sahte anahtarlı `/.env`, isteğe bağlı **sonsuz sahte OpenAPI / API tuzağı** (`/api-docs/<hmac>/`) ve isteğe bağlı **oyun tuzağı**: kimsenin ulaşamayacağı bir skor isteyen sahte operatör girişi |
 
@@ -89,7 +89,7 @@ agentmirage replay --ip-from x_forwarded_for --trusted 10.0.0.0/8 lb-access.log 
 
 İzlenecek, şüpheli sayılacak ya da engellenecek istemcileri, görülen YZ çerçevesi
 işaretlerini ve tetiklenen kuralları görürsünüz. `--db replay.sqlite3` eklerseniz sonuçları
-`agentmirage admin --db replay.sqlite3 --host 127.0.0.1` ile SOC ekranında açabilirsiniz.
+`agentmirage admin --db replay.sqlite3 --host 127.0.0.1` ile konsolda açabilirsiniz.
 
 ## Önce konsolu görün
 
@@ -114,7 +114,7 @@ agentmirage setup            # sistem diliniz Türkçeyse Türkçe sorar; --lang
 | `reverse-proxy` | önünde kendi nginx / Caddy / HAProxy / yük dengeleyiciniz olanlar | yerel portta Docker Compose, nginx parçası, güvenilir proxy zinciri |
 | `forward-auth` | trafiği nginx, Traefik ya da Caddy taşır, AgentMirage'a yalnızca sorar | karar portlu Docker Compose, `auth_request` / ForwardAuth / `forward_auth` parçası |
 | `workers` | zaten Cloudflare'de olan, kendi sunucusu olmayan siteler | merkez Worker ve site başına bir ağ geçidi için Wrangler ayarları |
-| `replay` | denemek, denetim, büyük altyapılar | loglarınızı inceleyen bir betik, isteğe bağlı ekran veritabanı |
+| `replay` | denemek, denetim, büyük altyapılar | loglarınızı inceleyen bir betik, isteğe bağlı konsol veritabanı |
 | `waf-export` | zaten ModSecurity/Coraza, nginx/OpenResty, FortiWeb, F5... kullananlar | ModSecurity kuralları, nginx `map`, özel WAF imzaları için regex listesi |
 
 Dosyalar `deploy/` klasörüne yazılır (git dışı); `--force` olmadan hiçbir şeyin üzerine
@@ -146,13 +146,13 @@ Bir internet servis sağlayıcısı, barındırma şirketi ya da çok sunuculu b
 
 1. Yük dengeleyicilerin bir haftalık logu üzerinde **`agentmirage replay`**. Risk yok; ortada önlem
    alınacak bir şey olup olmadığını gösterir.
-2. **`agentmirage export`**: yüksek güvenli imzaları zaten kullandığınız WAF'a, önce yalnızca kayıt
+2. **`agentmirage export`**: güven düzeyi yüksek imzaları zaten kullandığınız WAF'a, önce yalnızca kayıt
    modunda (`--action pass`) ekleyin.
 3. Mevcut proxy zincirinin arkasında izleme modunda **sensör** (`reverse-proxy` senaryosu,
    `client_ip.header: x-forwarded-for`, yük dengeleyicileriniz `trusted_proxies` olarak).
 
 Çok sunuculu yapılarda `AGENTMIRAGE_REDIS_URL` (ör. `redis://:sifre@redis:6379/0`) tanımlayarak
-yerleşik (harici paket gerektirmeyen) RESP2 istemcisiyle tüm proxy düğümleri arasında IP skorlarını
+yerleşik (harici paket gerektirmeyen) RESP2 istemcisiyle tüm proxy düğümleri arasında IP puanlarını
 ve engel pencerelerini gerçek zamanlı paylaşabilirsiniz. Yazmalar arka planda yapılır; Redis
 erişilemezse düğüm yerel bellekle çalışır ve 30 sn sonra yeniden dener, istekler yavaşlamaz.
 
@@ -162,22 +162,22 @@ Başkalarının Cloudflare Workers'ından gelen isteklerin hepsi tek bir adreste
 adreste puan biriktirmez ve adresi toptan engellemez; engelleme modunda kötü istekleri tek tek reddeder
 (`agentmirage/rules/catalog.yaml` içinde `shared_addresses`).
 
-## Kendini bot diye tanıtanlar
+## Botlar
 
-Bir site, kendini otomatik diye tanıtan her istemciyi reddedebilir (ayarda sitenin altında
+Bir site, User-Agent'ında bot ya da program olduğunu yazan her istemciyi reddedebilir (ayarda sitenin altında
 `bots: block`): "…bot/2.1", "python-requests", "curl/8", boş User-Agent. Arama ve yapay zekâ
-tarayıcıları yalnızca kendi şirketlerinin adreslerinden geçer. Google, Bing, Apple, DuckDuckGo ve
+botları yalnızca kendi şirketlerinin adreslerinden geçer. Google, Bing, Apple, DuckDuckGo ve
 OpenAI adreslerini yayımlıyor, Yandex ters DNS ile doğrulanıyor. Bu listeyi yönetim konteyneri
 tutar (veritabanının yanında `crawlers.json`), proxy'nin internete çıkması gerekmez. Bağlantı
 önizlemeleri (Telegram, WhatsApp, Slack, …) yalnızca User-Agent ile geçer. Doğrulanmış bir
-tarayıcı hiçbir sitede puanlanmaz. User-Agent'ını başka bir adresten kopyalayan ise sıradan bir
+bot hiçbir sitede puanlanmaz. User-Agent'ını başka bir adresten kullanan ise sıradan bir
 bot sayılır. Liste: `agentmirage/rules/bots.yaml`. Reddedilen botun adresi
 yalnızca o sitede 24 saat kapanır. `.env`, `.git` ya da yönetim paneli isteği de User-Agent ne olursa
 olsun orada ilk istekte reddedilir. Site gerçekten WordPress ya da benzeri bir panel çalıştırıyorsa o
 sitede `probe.admin_panels` kuralını kapatın.
 
 Bir API'nin gerçek istemcileri de programdır, orada `bots: hostile` kullanın. curl, Python ve boş
-User-Agent geçer; saldırı araçları (sqlmap, Nuclei, ffuf, ...), sahte arama motorları ve `.env`,
+User-Agent geçer; saldırı araçları (sqlmap, Nuclei, ffuf, ...), doğrulanmış bir botu taklit edenler ve `.env`,
 `.git` ya da yönetim paneli isteyenler ilk istekte reddedilir. Sorgudaki SQL ya da XSS yalnızca puan
 alır, çünkü bir itibar API'sine zararlı adresleri dürüst istemciler de sorar. Sıradan bir istemci gibi
 görünen bot tanınmaz. Bu yüzden Botlar sayfası, adres saklamadan, bütün istekleri istemci türüne göre
@@ -185,31 +185,31 @@ sayar; birinin veriyi kopyalayıp kopyalamadığı oradan görülür.
 
 Tek bir istemciyi denemek için: `agentmirage crawlers --check "<User-Agent>" <IP>`.
 
-## Ekran
+## Konsol
 
 `agentmirage admin` konsolu sunar. Konsolda şunlar var:
 - puan alan istemcilerin nereden geldiğini noktalı dünya haritasında gösteren bir genel bakış (her nokta bir istemci),
-- tam metin arama, hızlı süzgeçler ve **CSV / JSONL dışa aktarımı** sunan olay günlüğü,
+- tam metin arama, hızlı filtreler ve **CSV / JSONL dışa aktarımı** sunan olay kayıtları,
 - her istemci için ayrı bir sayfa,
 - kurallar, botlar, öneriler, oyun tuzağı, görsel entegrasyon rehberli **Bilgi bankası (`/kb`)** ve ayarlar.
 
-Panelden yeniden başlatma gerekmeden şunlar değiştirilebilir:
+Konsoldan, yeniden başlatma gerekmeden şunlar değiştirilebilir:
 - engelleme ya da izleme modu,
 - izin listesi,
 - bir adresi elle engellemek ya da puanını sıfırlamak,
 - kuralları site başına kapatmak,
-- site başına bot politikası ve hangi tarayıcıların geçeceği,
+- site başına bot politikası ve hangi doğrulanmış botların geçeceği,
 - **gerçek zamanlı Syslog / SIEM dışa aktarımı**.
 
 Değişiklikler veritabanının yanındaki `settings.json` dosyasına yazılır ve proxy bunları 15 saniye içinde uygular. Her değişiklik, zamanı ve geldiği adresle birlikte geçmişte tutulur. Yapılandırma dosyası başlangıç noktası olarak kalır.
 
-Paneli yalnızca özel bir adrese (ev ağı ya da VPN) bağlayın; paylaşımlı ağlarda `AGENTMIRAGE_ADMIN_TOKEN` tanımlayarak HTTP Basic Auth veya Bearer token zorunlu kılabilirsiniz (`/healthz` hariç). Panel değişikliği yalnızca kendi sayfasından kabul eder: aynı Origin başlığı ve süreç başına bir form anahtarı gerekir. Host olarak da yalnızca bir IP adresine ya da `localhost`'a cevap verir; alan adıyla ulaşıyorsanız `AGENTMIRAGE_CONSOLE_HOSTS` değişkenine yazın. Saat dilimi varsayılan olarak `UTC+3`'tür ve `AGENTMIRAGE_TZ` (ör. `UTC`, `Europe/Istanbul`) ile değiştirilebilir.
+Konsolu yalnızca özel bir adrese (ev ağı ya da VPN) bağlayın; paylaşımlı ağlarda `AGENTMIRAGE_ADMIN_TOKEN` tanımlayarak HTTP Basic Auth veya Bearer token zorunlu kılabilirsiniz (`/healthz` hariç). Konsol değişikliği yalnızca kendi sayfasından kabul eder: aynı Origin başlığı ve süreç başına bir form anahtarı gerekir. Host olarak da yalnızca bir IP adresine ya da `localhost`'a cevap verir; alan adıyla ulaşıyorsanız `AGENTMIRAGE_CONSOLE_HOSTS` değişkenine yazın. Saat dilimi varsayılan olarak `UTC+3`'tür ve `AGENTMIRAGE_TZ` (ör. `UTC`, `Europe/Istanbul`) ile değiştirilebilir.
 
-Panelde JavaScript yok, CSP katı ve kaydedilen her değer kaçışlanıyor. Telegram'a her gün 09:00'da bir önceki günün istatistikleri, bir ajan oyun tuzağında oynamaya başlayınca da bir mesaj gidebilir (24 saatte adres başına en fazla bir, toplam beş). Bu mesajlarda istemci adresleri ve User-Agent'lar yer alır.
+Konsolda JavaScript yok, CSP katı ve kaydedilen her değer kaçışlanıyor. Telegram'a her gün 09:00'da bir önceki günün istatistikleri, bir ajan oyun tuzağında oynamaya başlayınca da bir mesaj gidebilir (24 saatte adres başına en fazla bir, toplam beş). Bu mesajlarda istemci adresleri ve User-Agent'lar yer alır.
 
 Haritadaki ülke sınırları Natural Earth'ten (public domain, `tools/build_worldmap.py`).
 
-## SIEM, Syslog ve güvenlik duvarı akışları
+## SIEM, Syslog ve güvenlik duvarı listeleri
 
 * **Gerçek zamanlı Syslog dışa aktarımı:** puan alan her olayı **UDP** veya **TCP** üzerinden
   **CEF**, **RFC 5424** ya da **JSON** biçiminde Splunk, Wazuh, Graylog, QRadar, ELK veya rsyslog'a
@@ -217,43 +217,43 @@ Haritadaki ülke sınırları Natural Earth'ten (public domain, `tools/build_wor
   (`syslog:`) üzerinden ya da `AGENTMIRAGE_SYSLOG_HOST`, `AGENTMIRAGE_SYSLOG_PORT`,
   `AGENTMIRAGE_SYSLOG_PROTO`, `AGENTMIRAGE_SYSLOG_FORMAT` ve `AGENTMIRAGE_SYSLOG_MIN_LEVEL` ortam
   değişkenleriyle yapılandırılabilir.
-* **Engelli IP akışları:** konsol küresel olarak engellenen adresleri `/feed/blocked.txt` (ayrı
+* **Engellenen IP listeleri:** konsol, tüm sitelerde engellenen adresleri `/feed/blocked.txt` (ayrı
   IPv4/IPv6 için `/feed/blocked-v4.txt`, `/feed/blocked-v6.txt`, `?category=` filtresi ve
   `ETag`/`304` desteğiyle) FortiGate, Palo Alto EDL, pfSense/OPNsense, `nftables` ve HAProxy için;
   `/feed/blocked.nginx` (`geo` dosyası) ve `/feed/blocked.json` (AWS WAF / Cloudflare betikleri)
   uç noktalarından sunar; isteğe bağlı olarak `AGENTMIRAGE_FEED_TOKEN` ile korunabilir.
-* **Anlık engelleme webhook'u:** **Ayarlar ve SIEM** sayfasından yapılandırılarak `ip.blocked` /
+* **Engel bildirimi webhook'u:** **Ayarlar ve SIEM** sayfasından yapılandırılarak `ip.blocked` /
   `ip.unblocked` olaylarında HMAC-SHA256 imzalı anlık JSON `POST` gönderir (Cloudflare, AWS WAF,
-  firewall API, n8n / Shuffle SOAR).
+  güvenlik duvarı API'si, n8n / Shuffle SOAR).
 * **Ürün bazlı adım adım entegrasyon rehberi ve betikler:** FortiGate, Palo Alto, pfSense/OPNsense,
   Cloudflare, AWS WAF, HAProxy, nginx, Kubernetes NGINX Ingress / Envoy, `nftables` ve Wazuh için
   [docs/INTEGRATION.md](docs/INTEGRATION.md#step-by-step-product-playbooks) ve [`contrib/`](contrib/) klasörüne bakın.
 * **Prometheus `/metrics` ve Grafana:** admin sunucusundaki `/metrics` ucu (isteğe bağlı
   `AGENTMIRAGE_METRICS_TOKEN`) reddedilen istekleri, kural eşleşmelerini, aktif engelleri ve oyun
-  tuzağı / API tuzağında harcanan tahmini token & süreyi sunar; hazır pano:
+  tuzağı / API tuzağında harcanan tahmini token & süreyi sunar; hazır Grafana panosu:
   [`contrib/grafana/agentmirage-dashboard.json`](contrib/grafana/agentmirage-dashboard.json).
 * **MirageNet (GitHub tabanlı topluluk istihbaratı):** her AgentMirage kurulumu `feeds.yaml`
   üzerinden [`community/feed.json`](community/feed.json) dosyasını otomatik takip eder ve onaylı
   topluluk işaretlerini **Öneriler** sayfasında görür. Kendi anonim bulgularınızı (asla IP, site
-  veya yol olmadan) paylaşmak için **Ayarlar ve SIEM** altındaki **GitHub'a Gönder ↗** düğmesine
+  veya yol olmadan) paylaşmak için **Ayarlar ve SIEM** altındaki **GitHub'a gönder** düğmesine
   tıklamanız yeterli; bakım ekibi `approved-intel` etiketini eklediğinde GitHub Actions bunu
   otomatik olarak `community/feed.json` dosyasına birleştirir.
 * **OWASP kapsamı:** kuralların OWASP Top 10:2025, API Security Top 10:2023 ve Automated Threats
   (OAT) eşleştirmesi için [docs/OWASP.md](docs/OWASP.md) dosyasına bakın.
 
-## Yeni çatıları takip etmek
+## Yeni çerçeveleri takip etmek
 
-Her ay yeni yapay zekâ saldırı çatıları çıkıyor, mevcutlar da işaretlerini değiştiriyor. Yönetim konteyneri günde yaklaşık bir kez bir kaynak izleyici çalıştırır (`agentmirage/feeds.py`; kaynaklar `agentmirage/rules/feeds.yaml` dosyasında):
+Her ay yeni yapay zekâ saldırı çerçeveleri çıkıyor, mevcutlar da işaretlerini değiştiriyor. Yönetim konteyneri günde yaklaşık bir kez bir kaynak izleyici çalıştırır (`agentmirage/feeds.py`; kaynaklar `agentmirage/rules/feeds.yaml` dosyasında):
 - **Gösterge listeleri:** yayımlanmış User-Agent listeleri, örneğin [ThreatDefence/agentic-attack-detections](https://github.com/ThreatDefence/agentic-attack-detections).
-- **Çatı depoları:** ilk tarama her deponun son commit'ini not eder. Sonraki taramalar yalnız yeni commit'lerin kod dosyalarına eklediği satırlarda User-Agent dizgesi arar.
-- **Yeni çatılar:** GitHub aramaları, belirli bir yıldız sayısını geçen ve henüz izlenmeyen depoları listeler. "İzle" bir depoyu yukarıdaki listeye ekler.
+- **Çerçeve depoları:** ilk tarama her deponun son commit'ini not eder. Sonraki taramalar yalnız yeni commit'lerin kod dosyalarına eklediği satırlarda User-Agent dizgesi arar.
+- **Yeni çerçeveler:** GitHub aramaları, belirli bir yıldız sayısını geçen ve henüz izlenmeyen depoları listeler. "Depoyu izle" bir depoyu yukarıdaki listeye ekler.
 
-Her şey metin olarak okunur ve sabit kalıplarla eşleştirilir. Hiçbir model okumaz, hiçbir şey çalıştırılmaz. Hiçbiri kendiliğinden uygulanmaz da: her bulgu panelin **Öneriler** sayfasında bir öneri olur. Güvenli bir işaret olamayacak kadar genel bulgular gerekçesiyle elenir ve onaylanamaz:
+Her şey metin olarak okunur ve sabit kalıplarla eşleştirilir. Hiçbir model okumaz, hiçbir şey çalıştırılmaz. Hiçbiri kendiliğinden uygulanmaz da: her bulgu konsolun **Öneriler** sayfasında bir öneri olur. Güvenli bir işaret olamayacak kadar genel bulgular gerekçesiyle elenir ve onaylanamaz:
 - çok kısa ya da ayırt edici bir kelimesi yok,
 - yalnız tarayıcı ya da kütüphane kelimelerinden oluşuyor,
 - sıradan bir User-Agent'ın parçası,
 - katalogda zaten var,
-- kaynak düşük güvenli diyor,
+- kaynak, güven düzeyini düşük veriyor,
 - Claude-User ya da codex_cli_rs gibi gerçek bir asistanın adını taşıyor (o ürünün kullanıcılarını engellerdi).
 
 Bir öneri onaylanınca `settings.json` dosyasına 100, 60 ya da 25 puanlık bir "içerir" işareti eklenir. Proxy bunu 15 saniye içinde uygular, "Kaldır" geri alır. "Görülen" sütunu eşleşen istemcileri kayıtlı isteklerde sayar, ama yalnız puan alan istekler kaydedilir. Orada 0 görmek, işaretin zararsız olduğunu kanıtlamaz.

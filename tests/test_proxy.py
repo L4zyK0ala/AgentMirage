@@ -281,6 +281,20 @@ class BotLockIsPerSite(ProxyTests):
         self.assertEqual((await self.req("/", ip=ip)).status, 403)
 
 
+class FakeBrowserClass(ProxyTests):
+    async def test_a_scraper_posing_as_a_browser_is_not_called_a_scanner(self):
+        def category():
+            db = sqlite3.connect(self.db)
+            try:
+                return db.execute("SELECT category FROM clients WHERE ip = '198.51.100.60'").fetchone()[0]
+            finally:
+                db.close()
+        await self.req("/domain/a", ip="198.51.100.60", browser=False)
+        self.assertEqual(category(), "fake_browser")
+        await self.req("/.env", ip="198.51.100.60")            # now it hunts for secrets as well
+        self.assertEqual(category(), "scanner")
+
+
 class HostileBots(ProxyTests):
     mode = "block"
     bots = "hostile"

@@ -9,8 +9,63 @@ from pathlib import Path
 
 from aiohttp.test_utils import AioHTTPTestCase
 
-from agentmirage import admin, campaigns, community, feeds, fingerprint, llm_guard, metrics, redis_state, settings, store, tarpit
+from agentmirage import admin, campaigns, catalog, community, feeds, fingerprint, llm_guard, metrics, redis_state, settings, store, tarpit
 from agentmirage.engine import IpState
+
+
+class FakeBrowserClassTests(unittest.TestCase):
+    """0.2.4 split fake_browser off scanner: saved ranks and rows from before must still mean the same."""
+
+    FAKE = ["client.spoofed_browser", "client.distributed_fingerprint"]
+
+    def test_ranks_match_the_catalog(self):
+        cats = catalog.load().raw["categories"]
+        self.assertEqual((cats[store.SCANNER], cats[store.FAKE_BROWSER], len(cats)), ("scanner", "fake_browser", 6))
+
+    def test_saved_state_keeps_the_old_numbers(self):
+        def save(rank, scored=()):
+            st = IpState()
+            st.category_rank, st.last_scored = rank, dict.fromkeys(scored, 1.0)
+            return store.state_to_json(st)
+        for rank in (None, *range(9)):
+            self.assertEqual(store.state_from_json(save(rank)).category_rank, rank)
+        self.assertEqual([json.loads(save(r))["category_rank"] for r in (3, 4, 5, 6, 8)], [3, 4, 3, 5, 7])
+
+        def old(rank, scored):             # what 0.2.3 wrote: no flag, bot = 5
+            o = json.loads(save(3, scored))
+            del o["fake_browser"]
+            return store.state_from_json(json.dumps({**o, "category_rank": rank})).category_rank
+        self.assertEqual(old(3, self.FAKE), store.FAKE_BROWSER)
+        self.assertEqual(old(3, [*self.FAKE, "probe.secrets_files"]), store.SCANNER)
+        self.assertEqual((old(2, self.FAKE), old(5, ["bot.declared"])), (2, 6))
+
+    def test_recorded_clients_move_once(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "a.sqlite3"
+            db = store.connect(path)
+            db.execute("PRAGMA user_version = 0")
+
+            def client(ip, category, *requests):
+                db.execute("INSERT INTO clients (ip, first_seen, last_seen, sites, points, max_level, category, frameworks)"
+                           " VALUES (?, 1, 1, 'cat', 100, 'block', ?, '[]')", (ip, category))
+                db.execute("INSERT INTO refused_daily (day, site, ip, n, category) VALUES ('2026-12-22', 'cat', ?, 1, ?)",
+                           (ip, category))
+                for hits in requests:
+                    db.execute("INSERT INTO events (ts, ip, hits, scored, points, level, category, frameworks)"
+                               " VALUES (1, ?, ?, '[]', 100, 'block', ?, '[]')", (ip, json.dumps(hits), category))
+            client("192.0.2.1", "scanner", self.FAKE[:1], self.FAKE)
+            client("192.0.2.2", "scanner", self.FAKE[:1], ["probe.secrets_files"])
+            client("192.0.2.3", "attacker", self.FAKE[:1], ["payload.sqli"])
+            client("192.0.2.4", "scanner")                      # its events are gone: left alone
+            db.commit()
+            db.close()
+            db = store.connect(path)
+            want = {"192.0.2.1": "fake_browser", "192.0.2.2": "scanner", "192.0.2.3": "attacker", "192.0.2.4": "scanner"}
+            for table in ("clients", "refused_daily"):
+                self.assertEqual({r["ip"]: r["category"] for r in db.execute(f"SELECT ip, category FROM {table}")}, want)
+            self.assertEqual({r[0] for r in db.execute("SELECT category FROM events WHERE ip = '192.0.2.1'")}, {"fake_browser"})
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 1)
+            db.close()
 
 
 class FingerprintAndCampaignsTests(unittest.TestCase):
