@@ -188,7 +188,7 @@ def _actors(s: dict[str, Any], now: float, ua: bool = True) -> str:
     if not s["top"]:
         return _empty(t("No watched or suspect clients.", "İzlenen ya da şüpheli istemci yok."))
     rows = []
-    for c in s["top"][:25]:
+    for c in s["top"]:
         sev = SEVERITY.get(c["max_level"], SEVERITY["none"])
         pct = min(100, c["points"] / 2)
         fws = "".join(f'<span class="tag fw">{_e(f)}</span>' for f in c["frameworks"])

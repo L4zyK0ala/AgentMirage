@@ -10,6 +10,7 @@ from .console import _ago, _bars, _e, _empty, _panel, _t, kpi_strip, ranges
 from .game_page import num, span
 from .i18n import t
 from .pages import Ctx, country_name, form, link_ip, shell, toggle
+from .settings import pace_key
 
 PASS_HOURS = 30 * 24
 
@@ -50,18 +51,41 @@ def strip(ctx: Ctx, camps: list[dict[str, Any]], paces: list[dict[str, Any]]) ->
                  f"every {secs(c['pace'])}; {pct(c['refused'], c['requests'])} blocked.",
                  f"<b>{_e(c['site'])}</b> üzerinde veri toplayıcı: {num(c['ips'])} adres <b>{_e(c['endpoint'])}</b> adresini aynı tempoda, "
                  f"{secs(c['pace'])} arayla sorguluyor; {pct(c['refused'], c['requests'])} engellendi.")
+        if not c["sure"]:
+            text += " " + t("It waits for your word on the Campaigns page.", "Kampanyalar sayfasında onayınızı bekliyor.")
         out.append(f'<section class="posture">{state_chip(c, ctx.now)}<p>{text}</p>'
                    f'<a class="btn small" style="margin-left:auto" href="/campaigns?hours={ctx.hours}">{t("Open campaigns", "Kampanyaları aç")}</a></section>')
     return "".join(out)
 
 
-def _paces(ctx: Ctx, rows: list[dict[str, Any]]) -> str:
+def _finding(ctx: Ctx, c: dict[str, Any], words: dict[str, str]) -> str:
+    """What is done with a collector, and the buttons that change it."""
+    fields = {"site": c["site"], "endpoint": c["endpoint"], "ua": c["signature"]}
+    word = words.get(pace_key(c["site"], c["endpoint"], c["signature"]))
+
+    def button(value: str, label: str, title: str, cls: str = "btn small") -> str:
+        return form(ctx, "pace", label, fields={**fields, "value": value}, cls=cls, title=title)
+    no = button("ignore", t("Not a bot", "Bot değil"), t("The site's own page asks at this pace", "Sitenin kendi sayfası bu tempoda soruyor"))
+    if word:
+        label = t("confirmed", "onaylandı") if word == "refuse" else t("not a bot", "bot değil")
+        return f'<span class="chip">{label}</span><div class="rowact">{button("undo", t("Undo", "Geri al"), "")}</div>'
+    if c["sure"]:
+        return f'<span class="chip off">{t("collector", "toplayıcı")}</span><div class="rowact">{no}</div>'
+    yes = button("refuse", t("Confirm", "Onayla"), t("It is a collector: refuse it while the campaign defence is on",
+                                                     "Bu bir toplayıcı: kampanya savunması açıkken reddet"), "btn primary small")
+    return f'<span class="chip warn">{t("waits for you", "onay bekliyor")}</span><div class="rowact">{yes}{no}</div>'
+
+
+def _paces(ctx: Ctx, rows: list[dict[str, Any]], words: dict[str, str]) -> str:
     note = ('<p class="note">' + t("Many addresses with the same browser signature that query one endpoint after the same few seconds, while its "
                                    "other visitors do not. This also finds a collector that drives a real browser from home connections. "
-                                   "An address is caught when it calls again at that pace; its first call passes.",
+                                   "An address is caught when it calls again at that pace; its first call passes. “Waits for you” means that several "
+                                   "browsers keep the pace: a collector with several User-Agents, or a page of yours that refreshes itself. "
+                                   "Nothing is refused until you confirm it.",
                                    "Aynı tarayıcı imzasını taşıyan çok sayıda adres, tek bir uç noktayı hep aynı saniye aralığıyla sorgular; oranın "
                                    "diğer ziyaretçileri böyle davranmaz. Ev bağlantıları üzerinden gerçek tarayıcı kullanan toplayıcı da böyle "
-                                   "bulunur. Adres, aynı tempoda yeniden sorgulayınca yakalanır; ilk sorgusu geçer.") + "</p>")
+                                   "bulunur. Adres, aynı tempoda yeniden sorgulayınca yakalanır; ilk sorgusu geçer. “Onay bekliyor”, aynı tempoyu birden çok tarayıcının tuttuğunu gösterir: ya birkaç User-Agent "
+                                   "kullanan bir toplayıcıdır ya da sitenizin kendini yenileyen bir sayfası. Siz onaylamadan reddedilmez.") + "</p>")
     if not rows:
         return note + _empty(t("None in this range.", "Bu aralıkta yok."))
     body = "".join(
@@ -70,11 +94,11 @@ def _paces(ctx: Ctx, rows: list[dict[str, Any]]) -> str:
         f"<td class='num'>{num(c['refused'])} <span class='muted'>· {pct(c['refused'], c['requests'])}</span></td>"
         f"<td class='nowrap'><b>{secs(c['pace'])}</b><div class='sub'>{t('others', 'diğerleri')}: {secs(c['others'])}</div></td>"
         f"<td class='nowrap'>{_e(_t(c['first'], '%d.%m %H:%M'))}<div class='sub'>{_e(span(c['last'] - c['first']))}</div></td>"
-        f"<td class='nowrap'>{state_chip(c, ctx.now)}</td>"
+        f"<td class='nowrap'>{state_chip(c, ctx.now)}</td><td class='nowrap'>{_finding(ctx, c, words)}</td>"
         f"<td><a class='btn small' href='{_e('/events?' + urlencode({'rule': 'client.same_pace', 'site': c['site'], 'hours': ctx.hours}))}'>{t('Events', 'Olaylar')}</a></td></tr>"
         for c in rows)
     heads = [t("Endpoint", "Uç nokta"), t("Addresses", "IP"), t("Calls", "Sorgu"), t("Blocked", "Engellenen"), t("Between calls", "Sorgu aralığı"),
-             t("Since", "Başlangıç"), t("State", "Durum"), ""]
+             t("Since", "Başlangıç"), t("State", "Durum"), t("Finding", "Sonuç"), ""]
     return (note + "<div class='scroll'><table><thead><tr>" + "".join(f"<th>{h}</th>" for h in heads) + f"</tr></thead><tbody>{body}</tbody></table></div>")
 
 
@@ -82,11 +106,11 @@ def _defence(ctx: Ctx, on: bool, blocking: bool) -> str:
     text = t("Off: a request that belongs to a campaign is only marked (rule client.campaign). On: it is refused in block mode, "
              "also when the collector fixes the detail that gives it away today. A client that has loaded a page like a "
              "browser is not part of a page campaign; a real visitor caught on the first page gets in after reloading it. Collectors "
-             "that keep one pace (rule client.same_pace) are refused from their second call on.",
+             "that keep one pace (rule client.same_pace) are refused from their second call on; those that wait for you only after you confirm.",
              "Kapalıyken kampanyaya ait istek yalnız işaretlenir (client.campaign kuralı). Açıkken engelleme modunda "
              "reddedilir; toplayan taraf bugün kendini ele veren ayrıntıyı düzeltse bile. Bir sayfayı tarayıcı gibi "
              "yüklemiş istemci sayfa kampanyasından sayılmaz; ilk sayfada takılan gerçek ziyaretçi, sayfayı yenileyince girer. "
-             "Aynı tempoda sorgulayanlar (client.same_pace kuralı) ikinci sorgularından itibaren reddedilir.")
+             "Aynı tempoda sorgulayanlar (client.same_pace kuralı) ikinci sorgularından itibaren reddedilir; onay bekleyenler ancak siz onaylayınca.")
     extra = "" if blocking or not on else " " + t("The console is in observe mode, so nothing is refused now.",
                                                   "Konsol izleme modunda olduğu için şu anda hiçbir şey reddedilmiyor.")
     return (f'<div class="body rowact">{toggle(ctx, "campaign_defence", on, {}, t("refuse", "reddet"), t("only mark", "yalnız işaretle"))}</div>'
@@ -115,7 +139,7 @@ def _page_loads(rows: list[dict[str, Any]]) -> str:
 
 
 def campaigns_page(ctx: Ctx, camps: list[dict[str, Any]], pages: list[dict[str, Any]], paces: list[dict[str, Any]],
-                   defence: bool) -> str:
+                   defence: bool, words: dict[str, str] | None = None) -> str:
     every = [*camps, *paces]
     ips, req, ref = (sum(c[k] for c in every) for k in ("ips", "requests", "refused"))
     loaded = sum(c["loaded"] for c in camps)
@@ -146,7 +170,7 @@ def campaigns_page(ctx: Ctx, camps: list[dict[str, Any]], pages: list[dict[str, 
                                    "Aynı HTTP parmak izini taşıyan çok sayıda adres, her biri bir iki sayfa ister ve neredeyse hepsi sitenin "
                                    "aynı bölümündedir. Adresleri tek tek engellemek pek işe yaramaz: çoğu bir daha kullanılmaz.") + "</p>")
     body = (f'{strip_}<div class="grid">{_panel(t("Collection campaigns", "Veri toplama kampanyaları"), note + table, "c12", dict(ranges()).get(ctx.hours, ""))}</div>'
-            f'<div class="grid">{_panel(t("Collectors that keep one pace", "Aynı tempoda sorgulayanlar"), _paces(ctx, paces), "c12", dict(ranges()).get(ctx.hours, ""))}</div>'
+            f'<div class="grid">{_panel(t("Collectors that keep one pace", "Aynı tempoda sorgulayanlar"), _paces(ctx, paces, words or {}), "c12", dict(ranges()).get(ctx.hours, ""))}</div>'
             f'<div class="grid start">{_panel(t("Who loads the page like a browser", "Sayfayı tarayıcı gibi yükleyenler"), _page_loads(pages), "c8", t("last 14 days", "son 14 gün"))}'
             f'{_panel(t("Campaign defence", "Kampanya savunması"), _defence(ctx, defence, ctx.mode == "block"), "c4")}</div>')
     return shell(ctx, "campaigns", t("Campaigns", "Kampanyalar"),

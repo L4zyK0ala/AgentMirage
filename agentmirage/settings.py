@@ -15,6 +15,8 @@ What can be changed:
 * ``sites``: per site, ``bots`` (allow / hostile / block), ``ai`` (AI bots by purpose: pass / refuse) and the rule ids
   turned off (``disable``).
 * ``campaign_defence``: refuse the requests of a recognised collection campaign (campaigns.py); off unless switched on.
+* ``paces``: someone's word on a collector that keeps one pace (pace.py), by site, endpoint and User-Agent: ``refuse`` (a finding
+  that waited for it) or ``ignore`` (it is the site's own page), until a time.
 * ``crawlers_off``: crawler names from rules/bots.yaml that no longer pass; ``previews``: whether link previews pass.
 * ``game``: whether the game trap (game.py) is on; off unless someone switches it on.
 * ``signatures``: User-Agent markers approved on the Proposals page (feeds.py), applied on top of the catalog.
@@ -52,6 +54,7 @@ class Settings:
     game: bool = False
     tarpit: bool = False
     campaign_defence: bool = False
+    paces: dict[str, dict[str, Any]] = field(default_factory=dict)
     community_share: bool = False
     signatures: list[dict[str, Any]] = field(default_factory=list)
     syslog: dict[str, Any] = field(default_factory=dict)
@@ -138,6 +141,19 @@ class Watcher:
         self._mtime = mtime
         self.current = Settings.load(self.path)
         return True
+
+
+PACE_WORDS = ("refuse", "ignore")
+
+
+def pace_key(site: str, endpoint: str, ua_id: str) -> str:
+    return f"{site} {ua_id} {endpoint}"
+
+
+def pace_words(s: Settings, now: float) -> dict[str, str]:
+    """The decisions about collectors that still hold, by ``pace_key``."""
+    return {k: v["says"] for k, v in s.paces.items() if isinstance(v, dict) and v.get("says") in PACE_WORDS
+            and isinstance(v.get("until"), (int, float)) and v["until"] > now} if isinstance(s.paces, dict) else {}
 
 
 def ai_choices(base: Any, own: Any) -> dict[str, str]:

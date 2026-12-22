@@ -1,7 +1,9 @@
-"""The Knowledge Base (/kb): how AgentMirage connects to what you already run, one guide per product.
+"""The Knowledge Base (/kb) in three categories: installation (kb_install.py), integration (one guide per product, here) and usage
+(kb_usage.py, one guide per console page).
 
-Laid out like documentation: the guides on the left, one of them (or the introduction) on the right. No JavaScript;
-addresses in the values and commands are already those of this console, and a click selects the whole value to copy.
+Laid out like documentation: the categories on the left with the current one open, the article on the right; /kb itself is the
+index. No JavaScript; addresses in the values and commands are already those of this console, and a click selects the whole
+value to copy.
 """
 
 from __future__ import annotations
@@ -9,7 +11,7 @@ from __future__ import annotations
 from typing import Any
 from urllib.parse import urlencode
 
-from . import kb_install
+from . import kb_install, kb_usage
 from .console import _e
 from .i18n import t
 from .pages import Ctx, shell
@@ -252,14 +254,46 @@ def _link(guide_id: str = "") -> str:
     return "/kb" + ("?" + urlencode({"guide": guide_id}) if guide_id else "")
 
 
-def _nav(guides: list[dict[str, Any]], current: str) -> str:
+Item = tuple[str, str]                             # guide id, title
+
+
+def _categories(guides: list[dict[str, Any]]) -> list[tuple[str, str, list[tuple[str, list[Item]]]]]:
+    """(title, one sentence, [(subheading, pages)]) for installation, integration and usage."""
+    products = [(label, [(g["id"], g["title"]) for g in guides if g["cat"] == cat]) for cat, label in _groups()]
+    return [
+        (t("Installation", "Kurulum"), t("Choose the way that fits you and go from a test to blocking.", "Size uygun yolu seçin, denemeden engellemeye geçin."),
+         [("", kb_install.nav())]),
+        (t("Integration", "Entegrasyon"), t("Pass on what was found: to your firewall, WAF, load balancer or SIEM.",
+                                            "Bulunanları güvenlik duvarınıza, WAF'ınıza, yük dengeleyicinize ya da SIEM'inize aktarın."),
+         [("", [("connect", t("How it connects", "Nasıl bağlanır?"))]), *products]),
+        (t("Usage", "Kullanım"), t("What each page of this console is for, section by section.", "Bu konsolun her sayfası ne işe yarar, bölüm bölüm."),
+         [("", kb_usage.entries())]),
+    ]
+
+
+def _nav(cats: list[tuple[str, str, list[tuple[str, list[Item]]]]], current: str) -> str:
     def item(guide_id: str, label: str) -> str:
         return f'<a href="{_e(_link(guide_id))}"{" aria-current=page" if guide_id == current else ""}>{_e(label)}</a>'
-    blocks = [f'<div><h2>{t("Start here", "Başlangıç")}</h2>{item("", t("How it connects", "Nasıl bağlanır?"))}</div>',
-              f'<div><h2>{t("Installation", "Kurulum")}</h2>{"".join(item(i, name) for i, name in kb_install.nav())}</div>']
-    blocks += [f'<div><h2>{_e(label)}</h2>{"".join(item(g["id"], g["title"]) for g in guides if g["cat"] == cat)}</div>'
-               for cat, label in _groups()]
+    blocks = [f'<div>{item("", t("Contents", "İçindekiler"))}</div>']
+    for title, _, groups in cats:
+        inside = any(guide_id == current for _, items in groups for guide_id, _ in items)
+        blocks.append(f'<details name="kb"{" open" if inside else ""}><summary>{_e(title)}</summary>'
+                      + "".join((f"<h3>{_e(sub)}</h3>" if sub else "") + "".join(item(*i) for i in items) for sub, items in groups) + "</details>")
     return f'<nav class="kb-nav" aria-label="{t("Guides", "Rehberler")}">{"".join(blocks)}</nav>'
+
+
+def _home(cats: list[tuple[str, str, list[tuple[str, list[Item]]]]]) -> str:
+    columns = "".join(
+        f"<section><h3>{_e(title)}</h3><p>{_e(text)}</p>"
+        + "".join((f"<h4>{_e(sub)}</h4>" if sub else "") + "<ul>" + "".join(f'<li><a class="ipl" href="{_e(_link(i))}">{_e(name)}</a></li>' for i, name in items) + "</ul>"
+                  for sub, items in groups) + "</section>" for title, text, groups in cats)
+    return f"""<h2>{t("Where AgentMirage sits", "AgentMirage nerede durur?")}</h2>
+<p class="lead">{_e(t("AgentMirage works next to the security products you already have; it does not replace them. Your WAF keeps "
+    "stopping known attacks. AgentMirage looks for automated AI agents, sends them into traps and tells the others what it found.",
+    "AgentMirage zaten kullandığınız güvenlik ürünlerinin yanında çalışır, onların yerine geçmez. Bilinen saldırıları WAF'ınız "
+    "durdurmaya devam eder. AgentMirage otomatik YZ ajanlarını arar, tuzağa çeker ve bulduklarını diğerlerine bildirir."))}</p>
+{_flow_svg()}
+<div class="kb-index">{columns}</div>"""
 
 
 def _intro(guides: list[dict[str, Any]], base: str) -> str:
@@ -272,13 +306,10 @@ def _intro(guides: list[dict[str, Any]], base: str) -> str:
         (t("IPv6, one per line", "IPv6, satır başına bir adres"), "/feed/blocked-v6.txt"),
         (t("nginx geo file", "nginx geo dosyası"), "/feed/blocked.nginx"),
         (t("JSON with expiry and reason", "Süre ve nedenle birlikte JSON"), "/feed/blocked.json")))
-    return f"""<h2>{t("How AgentMirage connects", "AgentMirage nasıl bağlanır?")}</h2>
-<p class="lead">{_e(t("AgentMirage works next to the security products you already have; it does not replace them. Your WAF keeps "
-    "stopping known attacks. AgentMirage looks for automated AI agents, sends them into traps and tells the others what it found.",
-    "AgentMirage zaten kullandığınız güvenlik ürünlerinin yanında çalışır, onların yerine geçmez. Bilinen saldırıları WAF'ınız "
-    "durdurmaya devam eder. AgentMirage otomatik YZ ajanlarını arar, tuzağa çeker ve bulduklarını diğerlerine bildirir."))}</p>
-{_flow_svg()}
-<p><a class="btn primary" href="{_e(_link("install"))}">{t("Choose how to install it", "Kurulum yolunu seçin")}</a></p>
+    return f"""<p class="crumb">{t("Integration", "Entegrasyon")}</p>
+<h2>{t("How AgentMirage connects", "AgentMirage nasıl bağlanır?")}</h2>
+<p class="lead">{_e(t("AgentMirage can pass on what it finds to the products you already run, so they refuse the same addresses.",
+    "AgentMirage bulduklarını kullandığınız ürünlere aktarabilir; onlar da aynı adresleri reddeder."))}</p>
 <h3>{t("Four ways to connect", "Dört bağlantı yolu")}</h3>
 <div class="scroll" style="border:0"><table><thead><tr><th>{t("Way", "Yol")}</th><th>{t("What happens", "Ne olur?")}</th><th>{t("Guides", "Rehberler")}</th></tr></thead><tbody>{methods}</tbody></table></div>
 <h3>{t("Feed addresses of this console", "Bu konsolun liste adresleri")}</h3>
@@ -286,7 +317,8 @@ def _intro(guides: list[dict[str, Any]], base: str) -> str:
     "add ?token=… or send it as a Bearer token.",
     "Listelerde yalnız şu anda engelli adresler bulunur; izleme modunda listeler boştur. AGENTMIRAGE_FEED_TOKEN tanımlıysa "
     "adrese ?token=… ekleyin ya da Bearer başlığıyla gönderin."))}</p>
-<div class="scroll" style="border:0"><table><tbody>{feeds}</tbody></table></div>"""
+<div class="scroll" style="border:0"><table><tbody>{feeds}</tbody></table></div>
+<div class="pn"><span></span><span><a href="{_e(_link(guides[0]["id"]))}">{_e(guides[0]["title"])}</a></span></div>"""
 
 
 def _guide(g: dict[str, Any], guides: list[dict[str, Any]]) -> str:
@@ -295,11 +327,11 @@ def _guide(g: dict[str, Any], guides: list[dict[str, Any]]) -> str:
     steps = "".join(f"<li><span>{_e(s)}</span></li>" for s in g["steps"])
     at = guides.index(g)
     before = f'<a href="{_e(_link(guides[at - 1]["id"]))}">{_e(guides[at - 1]["title"])}</a>' if at else (
-        f'<a href="/kb">{t("How it connects", "Nasıl bağlanır?")}</a>')
+        f'<a href="{_e(_link("connect"))}">{t("How it connects", "Nasıl bağlanır?")}</a>')
     after = f'<a href="{_e(_link(guides[at + 1]["id"]))}">{_e(guides[at + 1]["title"])}</a>' if at + 1 < len(guides) else ""
     settings = (f'<p><a class="btn" href="/settings">{t("Open the syslog and webhook settings", "Syslog ve webhook ayarlarını aç")}</a></p>'
                 if g["how"] == "push" else "")
-    return f"""<p class="crumb">{_e(dict(_groups())[g["cat"]])}</p>
+    return f"""<p class="crumb">{t("Integration", "Entegrasyon")} › {_e(dict(_groups())[g["cat"]])}</p>
 <h2>{_e(g["title"])}</h2>
 <p class="lead">{_e(g["summary"])}</p>
 <p class="small muted">{_e(name)}: {_e(text)}</p>
@@ -318,11 +350,11 @@ def _guide(g: dict[str, Any], guides: list[dict[str, Any]]) -> str:
 def kb_page(ctx: Ctx, base_url: str, guide: str = "") -> str:
     order = [cat for cat, _ in _groups()]
     guides = sorted(_guides(base_url), key=lambda g: order.index(g["cat"]))       # as listed on the left
+    cats = _categories(guides)
     chosen = next((g for g in guides if g["id"] == guide), None)
-    chapter = kb_install.page(guide, _link)
-    doc = chapter or (_guide(chosen, guides) if chosen else _intro(guides, base_url))
-    body = f'<div class="kb">{_nav(guides, guide if chapter else chosen["id"] if chosen else "")}<article class="doc">{doc}</article></div>'
+    doc = kb_install.page(guide, _link) or kb_usage.page(guide, _link) or (_guide(chosen, guides) if chosen else _intro(guides, base_url) if guide == "connect" else "")
+    body = f'<div class="kb">{_nav(cats, guide if doc else "")}<article class="doc">{doc or _home(cats)}</article></div>'
     return shell(ctx, "kb", t("Knowledge base", "Bilgi bankası"),
-                 t("Install AgentMirage and connect it to your firewall, WAF, load balancer or SIEM",
-                   "AgentMirage'ı kurun; güvenlik duvarınıza, WAF'ınıza, yük dengeleyicinize ya da SIEM'inize bağlayın"),
+                 t("Install AgentMirage, connect it to what you run, and use this console",
+                   "AgentMirage'ı kurun, kullandığınız ürünlere bağlayın, bu konsolu kullanın"),
                  body, ranges_on=False)

@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.4.1 (2026-12-22)
+
+- **Collectors that keep one pace** are now found when their headers differ, for example by a cookie that is set after the first call:
+  calls are grouped by User-Agent as well as by User-Agent plus header fingerprint. In 0.4.0 a collector split into two
+  signatures hid itself.
+- When several browsers keep the same pace, it can be a collector with several User-Agents or a page that refreshes itself in
+  some browsers. The Campaigns page shows such a finding as "waits for you"; nothing is refused until you confirm it. "Not a
+  bot" ignores any finding for 30 days.
+- **Knowledge base in three categories:** installation, integration and usage. The new usage guides explain every page of the
+  console: a sketch with numbered sections, what each one shows, how to use it, and the common jobs. Each page links to its
+  own guide next to the title.
+- Fixed: the Clients page showed 25 clients under the heading "top 50".
+
 ## 0.4.0 (2026-12-22)
 
 - **Collectors that keep one pace.** The new rule `client.same_pace` finds a collector that queries one endpoint, usually an API,

@@ -155,9 +155,9 @@ class Sim:
         if i % 20 == 0:
             self.sensor.find_campaigns()
 
-    async def quote(self, ip: str, ua: str, cc: str) -> None:
+    async def quote(self, ip: str, ua: str, cc: str, path: str = "/api/quote") -> None:
         """One question to the price API, from a page of the shop."""
-        await self.hit("shop.example", "/api/quote", ip, ua, cc, method="POST", dt=0.1,
+        await self.hit("shop.example", path, ip, ua, cc, method="POST", dt=0.1,
                        headers={"Accept": "application/json", "Accept-Language": "en-US,en;q=0.9", "Referer": "https://shop.example/"})
         self.quotes = getattr(self, "quotes", 0) + 1
         if self.quotes % 10 == 0:
@@ -332,6 +332,12 @@ async def simulate(out: Path) -> None:
             for _ in range(rng.choice((1, 2, 3))):
                 events.append((at, lambda ip=f"2001:db8:{0xa000 + i:x}:1::7": sim.quote(ip, BROWSERS[0], "DE")))
                 at += rng.uniform(35, 260) / 3600
+        # the stock page refreshes itself in two browsers and not in the third: a finding that waits for a word
+        for i in range(90):
+            at, ua = 165.0 + rng.random() * 1.6, BROWSERS[i % 3]
+            for _ in range(rng.randint(3, 6)):
+                events.append((at, lambda ip=f"2001:db8:{0xb000 + i:x}:1::7", ua=ua: sim.quote(ip, ua, "DE", "/api/stock")))
+                at += (rng.uniform(40, 300) if i % 3 == 2 else rng.uniform(29.5, 31)) / 3600
         for h in range(DAYS * 24):            # people, busier in the (UTC+3) daytime
             local = (h + 3) % 24
             events += [(h + rng.random(), sim.human) for _ in range(rng.randint(5, 9) if 8 <= local <= 23 else rng.randint(0, 2))]

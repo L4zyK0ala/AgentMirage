@@ -17,6 +17,7 @@ import ipaddress
 import json
 import logging
 import os
+import re
 import hmac
 import secrets
 import time
@@ -282,7 +283,7 @@ def make_app(db_path: str, mode: str, config_path: str | None = None, background
             return html(campaign_page.campaign_page(ctx, c, eff["campaign_defence"]))
         camps, loads, paces = db_read(lambda db: (campaigns.scraping_campaigns(db, ctx.hours, ctx.now), store.pages(db, now=ctx.now),
                                                   store.paces(db, ctx.hours, ctx.now)))
-        return html(campaign_page.campaigns_page(ctx, camps, loads, paces, eff["campaign_defence"]))
+        return html(campaign_page.campaigns_page(ctx, camps, loads, paces, eff["campaign_defence"], settings.pace_words(st, ctx.now)))
 
     async def visitors(request: web.Request) -> web.Response:
         _, st, eff = state()
@@ -638,6 +639,21 @@ def apply_action(do: str, form, st: settings.Settings, eff: dict[str, Any], conf
         st.note("campaign_defence", value, who, now)
         return (t("Campaign requests are refused in block mode.", "Kampanya istekleri engelleme modunda reddediliyor.") if st.campaign_defence
                 else t("Campaign requests are only marked.", "Kampanya istekleri yalnız işaretleniyor."))
+    if do == "pace":
+        name, where, ua_id = site_name(), str(form.get("endpoint", "")), str(form.get("ua", ""))
+        if not (where.startswith("/") and len(where) <= 200 and re.fullmatch(r"[0-9a-f]{12}", ua_id)) or value not in (*settings.PACE_WORDS, "undo"):
+            raise ValueError(t("Unknown value.", "Bilinmeyen değer."))
+        key = settings.pace_key(name, where, ua_id)
+        st.paces = {k: v for k, v in st.paces.items() if v.get("until", 0) > now}
+        if value == "undo":
+            st.paces.pop(key, None)
+        elif key not in st.paces and len(st.paces) >= 500:
+            raise ValueError(t("Too many decisions are stored.", "Çok fazla karar kayıtlı."))
+        else:
+            st.paces[key] = {"says": value, "until": now + campaign_page.PASS_HOURS * 3600}
+        st.note("pace", f"{name}{where}: {value}", who, now)
+        return {"refuse": t("Confirmed for 30 days. It is refused while the campaign defence is on.", "30 gün için onaylandı. Kampanya savunması açıkken reddedilir."),
+                "ignore": t("Ignored for 30 days.", "30 gün boyunca yok sayılacak."), "undo": t("Decision removed.", "Karar kaldırıldı.")}[value]
     if do == "site_ai":
         name, purpose = site_name(), str(form.get("purpose", ""))
         if purpose not in bots.PURPOSES or value not in bots.AI_CHOICES:

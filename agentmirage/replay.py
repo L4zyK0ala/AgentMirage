@@ -285,7 +285,7 @@ def replay(paths: list[Path], *, fmt: str = "auto", ip_from: str = "remote_addr"
     found: dict[tuple[str, str, str], dict[str, Any]] = {}
     for (_, *key), r in paces.take().items():
         cur = found.setdefault(tuple(key), {"site": key[0], "endpoint": key[1], **r, "ips": 0, "calls": 0, "marked": 0})
-        cur.update(last=r["last"], **{k: cur[k] + r[k] for k in ("ips", "calls", "marked")})
+        cur.update(last=r["last"], sure=r["sure"], **{k: cur[k] + r[k] for k in ("ips", "calls", "marked")})
     report.paces = sorted(found.values(), key=lambda c: -c["calls"])
     return report
 
@@ -331,6 +331,9 @@ def format_report(r: Report, top: int = 20) -> str:
                     t(f"        the campaign defence would refuse {c['marked']} of them ({share}%)",
                       f"        kampanya savunması bunların {c['marked']} tanesini reddederdi (%{share})"),
                     f"        UA: {c['ua'][:110]}"]
+            if not c["sure"]:
+                out.insert(-1, t("        needs your word: other groups keep the pace too, so this may be a page that refreshes itself",
+                                 "        onayınızı ister: başka gruplar da aynı tempoda, yani kendini yenileyen bir sayfa olabilir"))
     if r.rules:
         out += ["", t("Rules that scored", "Puan veren kurallar"), "-" * 78]
         out += [f"{n:>7}  {rid}" for rid, n in r.rules.most_common(15)]

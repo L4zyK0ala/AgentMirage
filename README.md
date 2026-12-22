@@ -10,7 +10,7 @@ their own exploits and keep going at machine speed. AgentMirage is an awareness 
 practical sensor: it shows you whether they are already knocking, and gives you a way to
 stop them.
 
-> Status: 0.4.0, active development. Runs in production in front of a few small sites. Expect the
+> Status: 0.4.1, active development. Runs in production in front of a few small sites. Expect the
 > rule catalog to change often.
 
 > **How this was built.** Most of the code, rules and documentation were written by an AI
@@ -45,11 +45,11 @@ console shows who is playing right now, for how long, and whether a script or a 
 
 ![Settings and SIEM page with Syslog export, active response webhook, endless API trap, and MirageNet controls](docs/img/settings.png)
 
-**Knowledge base (`/kb`).** One guide per product, with steps, the values to enter and commands that already carry your console's address: FortiGate, Palo Alto, pfSense/OPNsense, Cloudflare, AWS WAF, HAProxy, nginx/K8s/Envoy, `nftables`, and Wazuh.
+**Knowledge base (`/kb`).** Three categories. *Installation*: which way fits you, and the road from a test to blocking. *Usage*: every console page explained section by section. *Integration*: one guide per product, with steps, the values to enter and commands that already carry your console's address: FortiGate, Palo Alto, pfSense/OPNsense, Cloudflare, AWS WAF, HAProxy, nginx/K8s/Envoy, `nftables`, and Wazuh.
 
 ![Installation chapter: four ways to install AgentMirage, each with a drawing, and what each can do](docs/img/install.png)
 
-![Knowledge base: where AgentMirage sits next to a WAF, four ways to connect it, and the list of guides](docs/img/kb.png)
+![Knowledge base: where AgentMirage sits next to a WAF, and the guides for installation, integration and usage](docs/img/kb.png)
 
 **One client.** A HexStrike agent: refused at the first request, then trapped by the game.
 
@@ -220,14 +220,16 @@ browser is never refused by it. Leave it on "only mark" for a few days and look 
 **A collector that keeps one pace** queries one address of your site, usually an API, through hundreds of home
 connections and with a real browser. Headers and addresses give nothing away, but every address asks again after
 the same few seconds. AgentMirage compares that with the endpoint's other visitors (rule `client.same_pace`) and, with the
-campaign defence on, refuses such an address from its second call on. `agentmirage replay` finds them in old logs too.
+campaign defence on, refuses such an address from its second call on. When several browsers keep the pace it may also be a
+page of yours that refreshes itself, so that finding waits for your confirmation. The rule is not in the edge sensor
+(Cloudflare Workers), and several proxies do not share what they saw. `agentmirage replay` finds them in old logs too.
 
 ## The console
 
 `agentmirage admin` serves the console: an overview with a dot map of where scored clients
 come from (one dot per client), a searchable event log with quick filters and one-click **CSV / JSONL export**, one page
 per client, rules, bots, proposals, the game trap, an in-console **Knowledge base (`/kb`)** with
-integration guides, and settings. It is also where you change things
+installation, integration and usage guides, and settings. It is also where you change things
 without a restart: block or observe mode, the allow list, blocking an address by hand or resetting
 its score, turning rules off per site, the bot policy per site, which crawlers pass, and **real-time
 Syslog / SIEM export**. Changes go to `settings.json` next to the database, the proxy applies them

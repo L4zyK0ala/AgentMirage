@@ -257,6 +257,7 @@ class Sensor:
         self.page_paths = {s.name: pagecheck.path_for(cfg.trap_seed, s.name) for s in cfg.sites if s.page_check}
         self.campaigns = campaigns.CampaignTracker()
         self.paces = pace.PaceTracker()
+        self.pace_words: dict[str, str] = {}
         self.campaign_defence = False
         self.campaign_loads: dict[tuple[str, str, str], int] = {}           # (day, site, fingerprint) -> clients
         self.in_campaign: dict[tuple[str, str], tuple[str, float]] = {}     # (site, client) -> (fingerprint, time)
@@ -308,6 +309,7 @@ class Sensor:
         self.clears = {ip: float(t) for ip, t in st.clears.items()}
         self.passes = {ip: float(t) for ip, t in st.passes.items()}
         self.campaign_defence = st.campaign_defence is True
+        self.pace_words = settings.pace_words(st, time.time())
         known = {s["id"] for s in self.compiled["signatures"]}
         extras = [s for s in settings.valid_signatures(st.signatures) if s["id"] not in known]
         extras_changed = extras != self.extras
@@ -678,12 +680,16 @@ class Sensor:
                 hits.append(campaigns.RULE_ID)
                 self.in_campaign[site.name, unit(ip)] = (fp, now)
 
-        paced = None
+        paced, sure = None, False
         if (kind is None and request.method not in ("OPTIONS", "HEAD") and not nav and not passing and ua_family(ua) == "browser"
                 and not _is_asset(request.path) and pace.RULE_ID not in site.disable):
             paced = self.paces.record(site.name, request.path, pace.signature(fp, ua), unit(ip), ua, now)
-            if paced:
+            word = self.pace_words.get(settings.pace_key(*paced[:2], paced[2])) if paced else None
+            if word == "ignore":
+                paced = None
+            elif paced:
                 hits.append(pace.RULE_ID)
+                sure = word == "refuse" or self.paces.active[paced].sure
 
         tp_prefix = None if verdict else (tarpit.tarpit_prefix(self.cfg.trap_seed, site.name) if self.tarpit_on else None)
         if tp_prefix and request.path.startswith(tp_prefix):
@@ -744,7 +750,7 @@ class Sensor:
                     and not request.path.startswith(tuple(site.payload_exempt))):
                 refuse = True
             by_rule = refuse and not held
-            in_a_campaign = self.campaign_defence and (campaigns.RULE_ID in hits or paced is not None) and trap is None
+            in_a_campaign = self.campaign_defence and (campaigns.RULE_ID in hits or sure) and trap is None
             if refuse or refused_ai or in_a_campaign:
                 if paced:
                     self.paces.refused(paced, now)

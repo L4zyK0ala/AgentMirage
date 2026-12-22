@@ -1,3 +1,4 @@
+import html
 import json
 import os
 import re
@@ -159,12 +160,19 @@ class Console(AioHTTPTestCase):
         self.assertEqual((s["sites"]["cat"]["ai"], s["campaign_defence"]), ({"training": "refuse"}, True))
         await do(do="pass_remove", value="198.51.100.7")
         self.assertEqual(set(self.stored()["passes"]), {"2001:db8:1:2::"})
+        one = {"do": "pace", "site": "cat", "endpoint": "/api/offer", "ua": "0123456789ab"}
+        for bad in ({"value": "x"}, {"value": "refuse", "ua": "<b>"}, {"value": "refuse", "endpoint": "nope"}, {"value": "refuse", "site": "zzz"}):
+            self.assertTrue((await do(**{**one, **bad})).startswith("!"), bad)
+        await do(**one, value="refuse")
+        self.assertEqual({k: v["says"] for k, v in self.stored()["paces"].items()}, {"cat 0123456789ab /api/offer": "refuse"})
+        await do(**one, value="undo")
+        self.assertEqual(self.stored()["paces"], {})
         for bad in ({"do": "block", "value": "nope"}, {"do": "allow_add", "value": "10.8.0.0/24"},
                     {"do": "rule", "site": "cat", "rule": "made.up", "value": "off"},
                     {"do": "site_bots", "site": "zzz", "value": "on"}, {"do": "site_bots", "site": "cat", "value": "x"}, {"do": "mode", "value": "panic"},
                     {"do": "unknown"}):
             self.assertTrue((await do(**bad)).startswith("!"), bad)
-        self.assertEqual(len(self.stored()["history"]), 13)   # nothing changed
+        self.assertEqual(len(self.stored()["history"]), 15)   # nothing changed
 
         await do(do="block", value="198.51.100.7", hours="24")
         await do(do="unblock", value="198.51.100.7")
@@ -181,8 +189,11 @@ class Console(AioHTTPTestCase):
         w.add_refusals([{"code": "K7QF-2M9D", "site": "cat", "ip": "192.0.2.3", "first": time.time(), "last": time.time(), "n": 2, "reason": "rule",
                          "hits": '["client.spoofed_browser"]', "method": "GET", "path": "/<b>x", "ua": "<i>UA", "country": "US", "hfp": "fp1"}], {"K7QF-2M9D"})
         w.add_pages({("2999-01-01", "cat"): [10, 9, 25, 1]})
+        w.add_paces({(store.day_of(time.time()), "cat", f"/api/<b>x{sure}", "0123456789ab"): {
+            "ua": "<i>UA", "first": time.time() - 900, "last": time.time(), "ips": 30, "calls": 90, "marked": 50, "refused": 0, "pace": 13, "low": 8,
+            "high": 21, "others": 66, "sure": sure} for sure in (0, 1)})
         w.close()
-        for path, want in (("/", "/domain/"), ("/campaigns", "/domain/"), ("/campaigns?site=cat&fp=fp1", "client.spoofed_browser"),
+        for path, want in (("/", "/domain/"), ("/campaigns", "/domain/"), ("/campaigns", 'name="value" value="refuse"'), ("/campaigns?site=cat&fp=fp1", "client.spoofed_browser"),
                            ("/visitors", "192.0.2.3"), ("/visitors?code=k7qf%202m9d", "client.spoofed_browser"),
                            ("/visitors?code=%3Cb%3E", "&lt;b&gt;"), ("/visitors?code=0000-0000", "0000-0000"), ("/events?hfp=fp1", "192.0.2.24"),
                            ("/client?ip=192.0.2.3", "192.0.2.3"), ("/bots", "ClaudeBot")):
@@ -496,17 +507,17 @@ class LogSearchAndSyslogSettings(Console):
         self.assertEqual(r_wh_off.status, 303)
         self.assertEqual(self.stored()["webhook"]["url"], "")
 
-        # Knowledge base: the introduction links every guide, a guide shows the steps with this console's address
+        # Knowledge base: the index links every guide in three categories, a guide shows the steps with this console's address
         kb = await (await self.get("/kb")).text()
-        self.assertIn("FortiGate", kb)
-        self.assertIn("Cloudflare WAF", kb)
-        self.assertIn("Wazuh", kb)
-        self.assertIn(f"http://{HOST}/feed/blocked-v4.txt", kb)
-        guides = set(re.findall(r'href="(/kb\?guide=\w+)"', kb))
-        self.assertGreaterEqual(len(guides), 9)
+        guides = set(re.findall(r'href="(/kb\?guide=[\w-]+)"', kb))
+        self.assertEqual(re.findall(r"<summary>([^<]+)</summary>", kb[kb.index('class="kb-nav"'):]), ["Installation", "Integration", "Usage"])
+        self.assertEqual(len(re.findall(r'<details name="kb"', kb)), 3)
+        self.assertGreaterEqual(len(guides), 27)
         for href in guides:
             page = await (await self.get(href)).text()
-            self.assertIn('<ol class="steps-l">' if href != "/kb?guide=install" else '<div class="ways">', page, href)
+            self.assertEqual(len(re.findall(r'<details name="kb" open>', page)), 1, href)          # only its own category is open
+            self.assertEqual(page.count(f'href="{href}" aria-current=page'), 1, href)
+        self.assertIn(f"http://{HOST}/feed/blocked-v4.txt", await (await self.get("/kb?guide=connect")).text())
         # the installation chapter: every page is linked, has a drawing or the stages, and no text left untranslated
         from agentmirage import kb_install
         for lg in ("en", "tr"):
@@ -516,6 +527,32 @@ class LogSearchAndSyslogSettings(Console):
                     page = await (await self.get(f"/kb?guide={page_id}")).text()
                     self.assertIn(f"aria-current=page>{title}</a>", page)
                     self.assertTrue('class="flow wide"' in page or '<ol class="road">' in page, page_id)
+        # the usage chapter: every console page has a guide, is linked to it, and the sections it names exist on that page
+        from agentmirage import kb_usage, pages
+        source = "".join((Path(pages.__file__).parent / f).read_text(encoding="utf-8") for f in ("pages.py", "campaign_page.py", "game_page.py"))
+        not_headings = {"Last hour", "Figures at the top", "Search", "Filters", "Quick filters", "CSV and JSONL", "Telegram"}
+        both = {}
+        for lg in ("en", "tr"):
+            with mock.patch("agentmirage.i18n._lang", lg):
+                both[lg] = kb_usage._views()
+                for key, href, name in pages.nav():
+                    if key == "kb":
+                        continue
+                    self.assertIn(f'href="/kb?guide=use-{key}"', await (await self.get(href)).text())
+                    page = await (await self.get(f"/kb?guide=use-{key}")).text()
+                    self.assertIn(f"aria-current=page>{html.escape(name)}</a>", page)
+                    self.assertIn(f'<a class="btn" href="{href}">', page)
+        self.assertEqual(set(both["en"]), {key for key, _, _ in pages.nav()} - {"kb"})
+        for key, guide in both["en"].items():
+            for (_, rows, parts), (_, _, tr_parts) in zip(guide["views"], both["tr"][key]["views"], strict=True):
+                drawn = [int(n) for row in rows for cell in row.split() for n in cell.split(":")[0].split("+")]
+                self.assertEqual(drawn, list(range(1, len(parts) + 1)), key)
+                self.assertTrue(all(sum(int(cell.split(":")[1]) for cell in row.split()) == 12 for row in rows), key)
+                for en, tr in zip(parts, tr_parts, strict=True):
+                    if en[0] not in not_headings:
+                        self.assertIn(f't("{en[0]}", "{tr[0]}")', source, key)
+                    self.assertTrue(en[0] == "Telegram" or all(a != b for a, b in zip(en, tr)), (key, en[0]))
         forti = await (await self.get("/kb?guide=fortigate")).text()
         self.assertIn(f"http://{HOST}/feed/blocked-v4.txt?token=YOUR_TOKEN", forti)
         self.assertNotIn("<script", await (await self.get("/kb?guide=%3Cscript%3E")).text())
+        self.assertIn('class="kb-index"', await (await self.get("/kb?guide=nope")).text())

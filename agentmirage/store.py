@@ -144,6 +144,7 @@ CREATE TABLE IF NOT EXISTS pace_daily (  -- pace.py: collectors that query one e
   refused   INTEGER NOT NULL,
   pace      REAL NOT NULL, low REAL NOT NULL, high REAL NOT NULL,   -- seconds between two calls of one address
   others    REAL NOT NULL,         -- the same for the endpoint's other visitors
+  sure      INTEGER NOT NULL DEFAULT 1,     -- 0: refused only after someone confirmed it in the console
   PRIMARY KEY (day, site, endpoint, signature)
 );
 """
@@ -173,6 +174,8 @@ def connect(path: str | Path, readonly: bool = False) -> sqlite3.Connection:
         elif "hfp" not in cols:
             db.execute("ALTER TABLE events ADD COLUMN hfp TEXT")
         db.execute("CREATE INDEX IF NOT EXISTS events_hfp ON events (hfp)")
+        if "sure" not in {r[1] for r in db.execute("PRAGMA table_info(pace_daily)").fetchall()}:       # a 0.4.0 database
+            db.execute("ALTER TABLE pace_daily ADD COLUMN sure INTEGER NOT NULL DEFAULT 1")
         if db.execute("PRAGMA user_version").fetchone()[0] < 1:
             _relabel_fake_browsers(db)
             db.execute("PRAGMA user_version = 1")
@@ -343,12 +346,12 @@ class Store:
 
     def add_paces(self, rows: dict[tuple[str, str, str, str], dict[str, Any]]) -> None:
         self.db.executemany(
-            """INSERT INTO pace_daily (day, site, endpoint, signature, ua, first, last, ips, calls, marked, refused, pace, low, high, others)
-               VALUES (:day, :site, :endpoint, :signature, :ua, :first, :last, :ips, :calls, :marked, :refused, :pace, :low, :high, :others)
+            """INSERT INTO pace_daily (day, site, endpoint, signature, ua, first, last, ips, calls, marked, refused, pace, low, high, others, sure)
+               VALUES (:day, :site, :endpoint, :signature, :ua, :first, :last, :ips, :calls, :marked, :refused, :pace, :low, :high, :others, :sure)
                ON CONFLICT (day, site, endpoint, signature) DO UPDATE SET first = MIN(first, excluded.first), last = MAX(last, excluded.last),
                  ips = ips + excluded.ips, calls = calls + excluded.calls, marked = marked + excluded.marked,
                  refused = refused + excluded.refused, pace = excluded.pace, low = excluded.low, high = excluded.high,
-                 others = excluded.others""",
+                 others = excluded.others, sure = excluded.sure""",
             [{**r, "day": k[0], "site": k[1], "endpoint": k[2], "signature": k[3]} for k, r in rows.items()])
         self.db.commit()
 
@@ -436,14 +439,19 @@ def paces(db: sqlite3.Connection, hours: int, now: float | None = None, until: f
     """Collectors that keep one pace (pace.py) in the range, the most recent first. Addresses are counted once a day."""
     now = time.time() if now is None else now
     try:
-        rows = db.execute(
-            """SELECT site, endpoint, signature, ua, MIN(first) AS first, MAX(last) AS last, SUM(ips) AS ips, SUM(calls) AS requests,
-                      SUM(marked) AS marked, SUM(refused) AS refused, pace, low, high, others
-                 FROM pace_daily WHERE last >= ? AND first < ? GROUP BY site, endpoint, signature ORDER BY last DESC LIMIT 20""",
-            (now - hours * 3600, now + 86400 if until is None else until)).fetchall()
+        rows = db.execute("SELECT * FROM pace_daily WHERE last >= ? AND first < ? ORDER BY day",
+                          (now - hours * 3600, now + 86400 if until is None else until)).fetchall()
     except sqlite3.OperationalError:       # a database from before this table
         return []
-    return [dict(r) | {"active": now - r["last"] < 3600} for r in rows]
+    out: dict[tuple[str, str, str], dict[str, Any]] = {}
+    for r in rows:                         # the last day says how it looks now
+        key = (r["site"], r["endpoint"], r["signature"])
+        old = out.get(key)
+        c = out[key] = {"sure": 1, **dict(r), "requests": r["calls"], "active": now - r["last"] < 3600}
+        if old:
+            c.update(first=min(old["first"], c["first"]), last=max(old["last"], c["last"]), **{k: old[k] + c[k] for k in ("ips", "requests", "marked", "refused")})
+            c["active"] = now - c["last"] < 3600
+    return sorted(out.values(), key=lambda c: -c["last"])[:20]
 
 
 def blocked_members(db: sqlite3.Connection, campaigns: list[tuple[str, str]], hours: int, now: float | None = None) -> int:

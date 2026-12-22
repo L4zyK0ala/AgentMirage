@@ -254,7 +254,8 @@ class SamePace(Base):
             if t >= look:
                 tr.evaluate(t)
                 look = t + 30
-            if tr.record("s", path, ua, ip, ua, t):
+            name, _, headers = ua.partition("/")          # "linux/2": the same User-Agent with other headers
+            if tr.record("s", path, headers, ip, name, t):
                 caught[ip] = caught.get(ip, 0) + 1
         tr.evaluate(max(c[0] for c in calls))
         return tr, caught
@@ -263,7 +264,8 @@ class SamePace(Base):
         rng = random.Random(4)
         tr, caught = self.run_calls(collector(rng) + visitors(rng))
         (key, found), = tr.active.items()
-        self.assertEqual(key, ("s", "/api/offer", "linux"))
+        self.assertEqual(key, ("s", "/api/offer", pace.ua_id("linux")))
+        self.assertTrue(found.sure)
         self.assertTrue(11 <= found.pace <= 16 and found.others > 2 * found.pace, found)
         self.assertGreater(sum(caught.values()), 60)
         self.assertEqual({ip[0] for ip in caught}, {"c"})
@@ -283,16 +285,55 @@ class SamePace(Base):
                             "one page asks twice": [(t + d, ip, ua) for t, ip, ua in visitors(rng, 60, "linux") for d in (0, 0.4)] + visitors(rng)}.items():
             self.assertEqual(self.run_calls(calls)[0].active, {}, name)
 
+    def test_headers_that_differ_do_not_hide_it(self):
+        def with_headers(calls, pick):
+            seen = {}
+            out = []
+            for t, ip, ua in sorted(calls):
+                seen[ip] = seen.get(ip, 0) + 1
+                out.append((t, ip, f"{ua}/{pick(ip, seen[ip])}"))
+            return out
+        rng = random.Random(8)
+        alone = next(iter(self.run_calls(collector(rng) + visitors(rng))[0].active.values())).others
+        for name, pick in {"split by address": lambda ip, n: int(ip[1:]) % 2, "one address in ten": lambda ip, n: int(ip[1:]) % 10 == 0,
+                           "new on every call": lambda ip, n: f"{ip}-{n}", "a cookie from the second call on": lambda ip, n: n > 1}.items():
+            rng = random.Random(8)
+            tr, caught = self.run_calls(with_headers(collector(rng), pick) + visitors(rng))
+            found, = tr.active.values()
+            self.assertTrue(found.sure, name)
+            self.assertGreater(sum(caught.values()), 60, name)
+            self.assertEqual({ip[0] for ip in caught}, {"c"}, name)
+            self.assertAlmostEqual(found.others, alone, delta=1, msg=name)          # the comparison loses no visitor either
+            (row,) = tr.rows.values()
+            self.assertLessEqual(row["ips"], 120, name)              # nobody is counted twice
+
+    def test_a_borrowed_common_browser_is_found_by_its_headers(self):
+        rng = random.Random(9)
+        people = [(t, ip, "win/person") for t, ip, _ in visitors(rng, 200)]
+        tr, caught = self.run_calls([(t, ip, "win/bot") for t, ip, _ in collector(rng, n=70)] + people + visitors(rng, ua="mac"))
+        found, = tr.active.values()
+        self.assertEqual((found.members, {ip[0] for ip in caught}), ({"bot"}, {"c"}))
+
+    def test_several_browsers_at_one_pace_wait_for_a_word(self):
+        rng = random.Random(10)
+        two = collector(rng) + [(t, "d" + ip, "android") for t, ip, _ in collector(rng)]
+        page = [(t, ua + ip, ua) for ua in ("win", "mac", "android") for t, ip, _ in collector(rng, every=(14.7, 15.3))]     # refreshes itself, but
+        for name, calls in {"two User-Agents": two + visitors(rng), "a page": page + visitors(rng, ua="ios")}.items():         # not on an iPhone
+            tr, _ = self.run_calls(calls)
+            self.assertGreaterEqual(len(tr.active), 2, name)
+            self.assertFalse(any(f.sure for f in tr.active.values()), name)
+
     def test_endpoint_and_bounds(self):
         self.assertEqual(pace.endpoint("/api/offers/1234/3f2504e0-4f89-11d3-9a0c-0305e82c3301/x"), "/api/offers/*/*/x")
         tr = pace.PaceTracker(max_groups=10, max_clients=10)
         for i in range(100):
             tr.record("s", f"/p{i}", "x", "ip", "ua", i)
             tr.record("s", "/p", "x", f"ip{i}", "ua", i)
-        self.assertLessEqual(len(tr.groups), 10)
-        self.assertLessEqual(max(len(g.last) for g in tr.groups.values()), 10)
+        for groups in (tr.by_ua, tr.by_signature):
+            self.assertLessEqual(len(groups), 10)
+            self.assertLessEqual(max(len(g.last) for g in groups.values()), 10)
         tr.evaluate(1e6)
-        self.assertEqual(tr.groups, {})
+        self.assertEqual((tr.by_ua, tr.by_signature), ({}, {}))
 
     async def test_through_the_proxy(self):
         rng = random.Random(7)
@@ -328,10 +369,40 @@ class SamePace(Base):
         c, = store.paces(db, 24)
         self.assertEqual((c["ips"], c["requests"], c["refused"]), (row["ips"], row["calls"], 2))
 
+    async def test_a_word_from_the_console_decides(self):
+        key = ("cat", "/api/offer", pace.ua_id(LINUX))
+        self.change(campaign_defence=True)
+        now = [time.time()]
+
+        def found(sure):
+            self.sensor.paces.active[key] = pace.Found(LINUX, now[0] + 9999, 8, 20, 13, 0.95, 70, sure)
+
+        async def second_call(ip):
+            for _ in range(2):
+                now[0] += 13
+                with mock.patch.object(proxy.time, "time", return_value=now[0]):
+                    status = (await self.get("/api/offer", ip=ip, User_Agent=LINUX, Accept="application/json")).status
+            return status
+        found(sure=False)
+        self.assertEqual(await second_call("192.0.2.1"), 200)                         # marked, waits
+        row, = self.rows("SELECT marked, refused, sure FROM pace_daily")
+        self.assertEqual(tuple(row.values()), (1, 0, 0))
+        word = settings.pace_key(*key)
+        self.change(paces={word: {"says": "refuse", "until": now[0] + 9999}})
+        self.assertEqual(await second_call("192.0.2.2"), 403)
+        found(sure=True)
+        self.change(paces={word: {"says": "ignore", "until": now[0] + 9999}})
+        self.assertEqual(await second_call("192.0.2.3"), 200)
+        self.assertEqual(self.rows("SELECT COUNT(*) AS n FROM events WHERE ip = '192.0.2.3'"), [{"n": 0}])
+        self.change(paces={word: {"says": "ignore", "until": time.time() - 1}})       # run out
+        self.assertEqual(await second_call("192.0.2.4"), 403)
+        self.change(paces={word: "damaged"})
+        self.assertEqual(await second_call("192.0.2.5"), 403)
+
     async def test_rule_off_for_the_site(self):
         self.change(sites={"cat": {"disable": ["client.same_pace"]}})
         await self.get("/api/offer")
-        self.assertEqual(self.sensor.paces.groups, {})
+        self.assertEqual(self.sensor.paces.by_ua, {})
 
 
 GPT, CLAUDE, KEEN = ("Mozilla/5.0 (compatible; GPTBot/1.3)", "Mozilla/5.0 (compatible; ClaudeBot/1.0)", "Mozilla/5.0 (compatible; KeenableBot/1.0)")
@@ -383,6 +454,28 @@ class AiBots(Base):
         for b in p.ai:
             self.assertEqual(p.claimed(f"Mozilla/5.0 (compatible; {b.name}/1.0)").name, b.name)
             self.assertTrue(b.about.startswith("https://"))
+
+
+class PaceTable(unittest.TestCase):
+    def test_a_0_4_0_database_gets_the_new_column(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = str(Path(tmp) / "am.sqlite3")
+            store.connect(path).close()
+            db = sqlite3.connect(path)
+            db.execute("ALTER TABLE pace_daily DROP COLUMN sure")
+            now = time.time()
+            db.execute("INSERT INTO pace_daily VALUES (?, 'cat', '/a', 'x', 'UA', ?, ?, 30, 90, 50, 0, 13, 8, 20, 60)", (store.day_of(now), now - 60, now))
+            db.commit()
+            old = store.connect(path, readonly=True)          # the console may start before the proxy
+            self.assertEqual(store.paces(old, 24)[0]["sure"], 1)
+            old.close()
+            w = store.Store(path)
+            w.add_paces({(store.day_of(now - 86400), "cat", "/a", "x"): {"ua": "UA", "first": now - 80000, "last": now - 70000, "ips": 5, "calls": 9, "marked": 2,
+                                                                         "refused": 1, "pace": 14, "low": 8, "high": 22, "others": 50, "sure": 0}})
+            c, = store.paces(w.db, 168)
+            self.assertEqual((c["sure"], c["ips"], c["requests"], c["refused"], c["pace"]), (1, 35, 99, 1, 13))
+            w.close()
+            db.close()
 
 
 class OldDatabase(unittest.TestCase):

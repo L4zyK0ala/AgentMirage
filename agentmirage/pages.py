@@ -157,6 +157,7 @@ def shell(ctx: Ctx, active: str, title: str, subtitle: str, body: str, *, ranges
     fresh = ctx.sensor_last and ctx.now - ctx.sensor_last < 3600
     sensor = (f'<span class="dot" style="--c:var({"--sev-good" if fresh else "--sev-low"})"></span>'
               f'{t("Last event", "Son olay")}: {_e(_ago(ctx.sensor_last, ctx.now))}')
+    guide = "" if active == "kb" else f' · <a href="/kb?guide=use-{active}">{t("Guide", "Rehber")}</a>'
     meta = f'<meta http-equiv="refresh" content="{int(refresh)}">' if refresh else ""
     return f"""<!doctype html><html lang="{lang()}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">{meta}
@@ -167,7 +168,7 @@ def shell(ctx: Ctx, active: str, title: str, subtitle: str, body: str, *, ranges
   <div class="foot">{sensor}<br>{t(f"Time ({tz_label()})", f"Saat ({tz_label() if tz_label() != 'UTC+3' else 'TRT'})")}: <span class="num">{_t(ctx.now, '%d.%m %H:%M')}</span></div>
 </aside>
 <main class="main">
-<header class="head"><h1>{_e(title)}<small>{_e(subtitle)}</small></h1>{mode_box(ctx)}{tabs}</header>
+<header class="head"><h1>{_e(title)}<small>{_e(subtitle)}{guide}</small></h1>{mode_box(ctx)}{tabs}</header>
 {flash}{body}
 <footer><span>{t("Only requests that scored are stored · query strings never · 30-day retention", "Yalnız puan alan istekler kaydedilir · sorgu dizgesi saklanmaz · kayıtlar 30 gün tutulur")}</span>
 <span>{t("Changes apply within 15 s, nothing restarts", "Değişiklikler 15 sn içinde uygulanır, hiçbir şey yeniden başlamaz")}</span></footer>
@@ -668,6 +669,7 @@ def _change(action: str) -> str:
         "rule": t("Rule", "Kural"), "crawler": t("Verified crawler", "Doğrulanmış bot"),
         "pass": t("Let through after a mistake", "Yanlış engel kaldırıldı"), "pass_remove": t("Permission removed", "Geçiş izni kaldırıldı"),
         "site_ai": t("AI bots", "YZ botları"), "campaign_defence": t("Campaign defence", "Kampanya savunması"),
+        "pace": t("Collector at one pace", "Aynı tempoda sorgulayan"),
         "previews": t("Link previews", "Bağlantı önizlemeleri"), "game": t("Game trap", "Oyun tuzağı"),
         "tarpit": t("Endless API trap", "Sonsuz API tuzağı"),
         "community_share": t("MirageNet community feed", "MirageNet topluluk akışı"),
