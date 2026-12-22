@@ -11,7 +11,7 @@ from urllib.parse import parse_qs, urlparse
 
 from aiohttp.test_utils import AioHTTPTestCase
 
-from agentmirage import admin, settings
+from agentmirage import admin, settings, store
 from agentmirage.store import connect
 
 HOST = "192.0.2.10:8140"
@@ -137,7 +137,7 @@ class Console(AioHTTPTestCase):
         await do(do="site_bots", site="api", value="on")
         await do(do="site_bots", site="cat", value="hostile")
         await do(do="rule", site="cat", rule="probe.admin_panels", value="off")
-        await do(do="crawler", name="openai", value="off")
+        await do(do="crawler", name="bing", value="off")
         await do(do="previews", value="off")
         s = self.stored()
         self.assertEqual(s["allow_ips"], ["203.0.113.0/24"])
@@ -145,20 +145,55 @@ class Console(AioHTTPTestCase):
         self.assertIn("198.51.100.7", s["clears"])
         self.assertEqual((s["sites"]["api"]["bots"], s["sites"]["cat"]["bots"]), ("block", "hostile"))
         self.assertEqual(s["sites"]["cat"]["disable"], ["probe.admin_panels"])
-        self.assertEqual((s["crawlers_off"], s["previews"]), (["openai"], False))
+        self.assertEqual((s["crawlers_off"], s["previews"]), (["bing"], False))
         self.assertEqual(len(s["history"]), 8)
-
+        await do(do="pass", value="198.51.100.7")
+        await do(do="pass", value="2001:db8:1:2::9")
+        await do(do="site_ai", site="cat", purpose="training", value="refuse")
+        await do(do="campaign_defence", value="on")
+        self.assertTrue((await do(do="site_ai", site="cat", purpose="x", value="refuse")).startswith("!"))
+        self.assertTrue((await do(do="pass", value="nope")).startswith("!"))
+        s = self.stored()
+        self.assertEqual(set(s["passes"]), {"198.51.100.7", "2001:db8:1:2::"})       # an IPv6 visitor changes the rest
+        self.assertNotIn("198.51.100.7", s["blocks"])
+        self.assertEqual((s["sites"]["cat"]["ai"], s["campaign_defence"]), ({"training": "refuse"}, True))
+        await do(do="pass_remove", value="198.51.100.7")
+        self.assertEqual(set(self.stored()["passes"]), {"2001:db8:1:2::"})
         for bad in ({"do": "block", "value": "nope"}, {"do": "allow_add", "value": "10.8.0.0/24"},
                     {"do": "rule", "site": "cat", "rule": "made.up", "value": "off"},
                     {"do": "site_bots", "site": "zzz", "value": "on"}, {"do": "site_bots", "site": "cat", "value": "x"}, {"do": "mode", "value": "panic"},
                     {"do": "unknown"}):
             self.assertTrue((await do(**bad)).startswith("!"), bad)
-        self.assertEqual(len(self.stored()["history"]), 8)   # nothing changed
+        self.assertEqual(len(self.stored()["history"]), 13)   # nothing changed
 
+        await do(do="block", value="198.51.100.7", hours="24")
         await do(do="unblock", value="198.51.100.7")
         await do(do="allow_remove", value="203.0.113.0/24")
         s = self.stored()
         self.assertEqual((s["blocks"], s["allow_ips"]), ({}, []))
+
+    async def test_campaign_and_visitor_pages(self):
+        w = store.Store(self.db)
+        for i in range(25):
+            w.db.execute("""INSERT INTO events (ts, site, ip, method, path, status, ua, family, country, hits, scored, points, level,
+                              category, frameworks, hfp) VALUES (?, 'cat', ?, 'GET', ?, 403, ?, 'browser', 'US', ?, '[]', 30, 'watch',
+                              'fake_browser', '[]', 'fp1')""", (int(time.time()) - i, f"192.0.2.{i}", f"/domain/<b>{i}", "<i>UA", '["client.spoofed_browser"]'))
+        w.add_refusals([{"code": "K7QF-2M9D", "site": "cat", "ip": "192.0.2.3", "first": time.time(), "last": time.time(), "n": 2, "reason": "rule",
+                         "hits": '["client.spoofed_browser"]', "method": "GET", "path": "/<b>x", "ua": "<i>UA", "country": "US", "hfp": "fp1"}], {"K7QF-2M9D"})
+        w.add_pages({("2999-01-01", "cat"): [10, 9, 25, 1]})
+        w.close()
+        for path, want in (("/", "/domain/"), ("/campaigns", "/domain/"), ("/campaigns?site=cat&fp=fp1", "client.spoofed_browser"),
+                           ("/visitors", "192.0.2.3"), ("/visitors?code=k7qf%202m9d", "client.spoofed_browser"),
+                           ("/visitors?code=%3Cb%3E", "&lt;b&gt;"), ("/visitors?code=0000-0000", "0000-0000"), ("/events?hfp=fp1", "192.0.2.24"),
+                           ("/client?ip=192.0.2.3", "192.0.2.3"), ("/bots", "ClaudeBot")):
+            for lg in ("en", "tr"):
+                with mock.patch("agentmirage.i18n._lang", lg, create=True):
+                    r = await self.get(path)
+                    page = await r.text()
+                    self.assertEqual(r.status, 200, path)
+                    self.assertIn(want, page, path)
+                    self.assertNotIn("<b>x", page, path)
+                    self.assertNotIn("<i>UA", page, path)
 
     async def test_back_stays_on_this_console(self):
         token = await self.token()
@@ -174,7 +209,7 @@ class Effective(unittest.TestCase):
         s = settings.Settings(mode="block", allow_ips=["1.2.3.4"], sites={"b": {"bots": "block", "disable": []}})
         e = settings.effective("observe", config, s)
         self.assertEqual(e["mode"], "block")
-        self.assertEqual(e["sites"]["a"], {"hosts": ["a"], "bots": "block", "base_bots": "block", "disable": ["x"]})
+        self.assertEqual(e["sites"]["a"], {"hosts": ["a"], "bots": "block", "base_bots": "block", "ai": {}, "disable": ["x"]})
         self.assertEqual(e["sites"]["b"]["bots"], "block")
         self.assertEqual(settings.effective("observe", config, settings.Settings())["mode"], "observe")
         self.assertEqual(settings.network(" 203.0.113.7/32 "), "203.0.113.7")

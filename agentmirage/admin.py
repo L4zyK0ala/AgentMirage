@@ -26,10 +26,11 @@ from urllib.parse import urlencode
 
 from aiohttp import web
 
-from . import blocklist, bots, campaigns, catalog, community, env, feeds, game_page, kb_page, metrics, notify, pages, settings, store, syslog_out, webhook
+from . import blocklist, bots, campaign_page, campaigns, catalog, community, env, feeds, game_page, kb_page, metrics, notify, pages, refusal, settings, store, syslog_out, webhook
 from .engine import Rules
 from .i18n import t
 from .store import connect, soc, summary
+from .traffic import unit
 
 log = logging.getLogger("agentmirage.admin")
 DB_PATH = web.AppKey("db_path", str)
@@ -157,7 +158,7 @@ def make_app(db_path: str, mode: str, config_path: str | None = None, background
         return [*compiled["signatures"], *settings.valid_signatures(settings.Settings.load(settings_path).signatures)]
     token = secrets.token_urlsafe(24)          # per process: a form from before a restart asks to reload
     compiled = catalog.compiled(catalog.load())
-    rule_list = sorted([*compiled["signatures"], *compiled["behaviors"], bots.RULE],
+    rule_list = sorted([*compiled["signatures"], *compiled["behaviors"], bots.RULE, campaigns.RULE],
                        key=lambda r: (r["category"], r["id"]))
     rule_ids = {r["id"] for r in rule_list}
     engine_rules = Rules(compiled)
@@ -199,16 +200,19 @@ def make_app(db_path: str, mode: str, config_path: str | None = None, background
 
         def read(db):
             now = time.time()
-            return (summary(db, h), soc(db, h, now), store.countries(db, h, now), store.refused(db, h, now))
-        s, so, countries, ref = db_read(read)
+            camps = campaigns.scraping_campaigns(db, h, now)
+            pairs = [(c["site"], c["hfp"]) for c in camps]
+            ref = store.refused(db, h, now) | {"in_campaigns": store.blocked_members(db, pairs, h, now)}
+            return summary(db, h, pairs), soc(db, h, now), store.countries(db, h, now), ref, camps
+        s, so, countries, ref, camps = db_read(read)
         manual = sum(1 for u in st.blocks.values() if u > ctx.now)
-        return html(pages.overview(ctx, s, so, countries, ref, manual))
+        return html(pages.overview(ctx, s, so, countries, ref, manual, camps))
 
     async def events(request: web.Request) -> web.Response:
         config, _, eff = state()
         ctx = ctx_for(request, eff)
         q = request.query
-        filters = {k: q.get(k, "")[:120] for k in ("q", "result", "site", "level", "ip", "rule", "country", "method", "status")}
+        filters = {k: q.get(k, "")[:120] for k in ("q", "result", "site", "level", "ip", "rule", "country", "method", "status", "hfp")}
         try:
             page = max(1, int(q.get("page", "1")))
         except ValueError:
@@ -222,7 +226,7 @@ def make_app(db_path: str, mode: str, config_path: str | None = None, background
         if fmt not in ("csv", "jsonl"):
             raise web.HTTPNotFound()
         q = request.query
-        filters = {k: q.get(k, "")[:120] for k in ("q", "result", "site", "level", "ip", "rule", "country", "method", "status")}
+        filters = {k: q.get(k, "")[:120] for k in ("q", "result", "site", "level", "ip", "rule", "country", "method", "status", "hfp")}
         rows, _ = db_read(lambda db: store.events(db, hours_of(request), limit=5000, offset=0, **filters))
         if fmt == "jsonl":
             lines = [json.dumps({**r, "outcome": store.outcome(r),
@@ -267,6 +271,29 @@ def make_app(db_path: str, mode: str, config_path: str | None = None, background
         s, subs, fps = db_read(read)
         return html(pages.clients_page(ctx, s, subs, fps))
 
+    async def campaigns_view(request: web.Request) -> web.Response:
+        _, st, eff = state()
+        ctx = ctx_for(request, eff)
+        site, fp = request.query.get("site", "")[:100], request.query.get("fp", "")[:80]
+        if site and fp:
+            c = db_read(lambda db: campaigns.one_campaign(db, site, fp, ctx.hours, ctx.now))
+            if c is None:
+                raise web.HTTPFound("/campaigns?" + urlencode({"hours": ctx.hours}))
+            return html(campaign_page.campaign_page(ctx, c, eff["campaign_defence"]))
+        camps, loads = db_read(lambda db: (campaigns.scraping_campaigns(db, ctx.hours, ctx.now), store.pages(db, now=ctx.now)))
+        return html(campaign_page.campaigns_page(ctx, camps, loads, eff["campaign_defence"]))
+
+    async def visitors(request: web.Request) -> web.Response:
+        _, st, eff = state()
+        ctx = ctx_for(request, eff)
+        typed = request.query.get("code", "").strip()[:40]
+        code = refusal.normal_code(typed) or ""
+
+        def read(db):
+            return (store.refusal(db, code) if code else None), store.refusals(db, ctx.hours, ctx.now)
+        found, (rows, totals) = db_read(read)
+        return html(campaign_page.visitors_page(ctx, code, typed, found, rows, totals, st.passes, unit, engine_rules.shared_name))
+
     async def client(request: web.Request) -> web.Response:
         _, st, eff = state()
         ctx = ctx_for(request, eff)
@@ -279,11 +306,13 @@ def make_app(db_path: str, mode: str, config_path: str | None = None, background
         nets = [*eff["allow_base"], *eff["allow_extra"]]
         allowed = any(addr in ipaddress.ip_network(n, strict=False) for n in nets if _valid_net(n))
         info = {"shared": engine_rules.shared_name(ip), "allowed": allowed, "allowed_here": ip in eff["allow_extra"],
-                "blocked_until": st.blocks.get(ip, 0) if st.blocks.get(ip, 0) > ctx.now else 0}
+                "blocked_until": st.blocks.get(ip, 0) if st.blocks.get(ip, 0) > ctx.now else 0,
+                "passes_until": st.passes.get(unit(ip), 0) if st.passes.get(unit(ip), 0) > ctx.now else 0}
         record = db_read(lambda db: store.client(db, ip))
         if record and record.get("last_ua"):
             kind, name = bots.classify(record["last_ua"], ip, policy, bots.Verified(crawlers_path, check_every=0))
-            info["crawler"] = name if kind == "crawler" else None
+            passes_ = kind == "crawler" or (kind == "ai" and any(c.name == name and c.passes for c in policy.ai))
+            info["crawler"] = name if passes_ else None
         return html(pages.client_page(ctx, ip, record, info))
 
     async def rules_view(request: web.Request) -> web.Response:
@@ -302,7 +331,9 @@ def make_app(db_path: str, mode: str, config_path: str | None = None, background
         off = set(st.crawlers_off)
         cl = [{"name": c.name, "user_agent": c.user_agent.pattern, "ranges": c.ranges, "rdns": c.rdns,
                "on": c.name not in off} for c in policy.crawlers]
-        return html(pages.bots_page(ctx, eff["sites"], cl, st.previews, crawl, db_read(store.traffic)))
+        ai = [{"name": c.name, "operator": c.operator, "purpose": c.purpose, "checked": bool(c.ranges), "about": c.about}
+              for c in policy.ai]
+        return html(pages.bots_page(ctx, eff["sites"], cl, st.previews, crawl, db_read(store.traffic), ai))
 
     async def proposals_view(request: web.Request) -> web.Response:
         _, _, eff = state()
@@ -395,7 +426,7 @@ def make_app(db_path: str, mode: str, config_path: str | None = None, background
             else:
                 st.save(settings_path)
                 wcfg = webhook.WebhookConfig.from_dict(eff["webhook_cfg"])
-                if wcfg.enabled and do in ("block", "unblock"):
+                if wcfg.enabled and do in ("block", "unblock", "pass"):
                     ip_val = str(form.get("value", "")).strip()
                     ev_name = "ip.blocked" if do == "block" else "ip.unblocked"
                     extra = {"until": int(st.blocks.get(ip_val, 0)), "category": "manual", "source": "console"} if do == "block" else {"source": "console"}
@@ -481,6 +512,7 @@ def make_app(db_path: str, mode: str, config_path: str | None = None, background
         app.on_startup.append(on_startup)
         app.on_cleanup.append(on_cleanup)
     for path, handler in (("/", overview), ("/events", events), ("/clients", clients), ("/client", client),
+                          ("/campaigns", campaigns_view), ("/visitors", visitors),
                           ("/rules", rules_view), ("/bots", bots_view), ("/proposals", proposals_view),
                           ("/game", game_view), ("/kb", kb_view), ("/settings", settings_view)):
         app.router.add_get(path, handler)
@@ -583,6 +615,38 @@ def apply_action(do: str, form, st: settings.Settings, eff: dict[str, Any], conf
         st.blocks[ip] = until
         st.note("block", f"{ip} {hours or '∞'} h", who, now)
         return t(f"{ip} is refused now.", f"{ip} artık reddediliyor.")
+    if do == "pass":
+        ip = address()
+        st.passes = {k: v for k, v in st.passes.items() if v > now}
+        st.passes[unit(ip)] = now + campaign_page.PASS_HOURS * 3600
+        st.blocks.pop(ip, None)
+        st.clears = {k: v for k, v in st.clears.items() if v > now - 3 * 86400}
+        st.clears[ip] = now
+        st.note("pass", ip, who, now)
+        return t(f"{ip} is let through for 30 days.", f"{ip} 30 gün boyunca geçebilir.")
+    if do == "pass_remove":
+        ip = address()
+        if st.passes.pop(unit(ip), None) is None:
+            raise ValueError(t("That address was not let through by hand.", "Bu adrese elle izin verilmemişti."))
+        st.note("pass_remove", ip, who, now)
+        return t(f"Permission for {ip} removed.", f"{ip} için geçiş izni kaldırıldı.")
+    if do == "campaign_defence":
+        if value not in ("on", "off"):
+            raise ValueError(t("Unknown value.", "Bilinmeyen değer."))
+        st.campaign_defence = value == "on"
+        st.note("campaign_defence", value, who, now)
+        return (t("Campaign requests are refused in block mode.", "Kampanya istekleri engelleme modunda reddediliyor.") if st.campaign_defence
+                else t("Campaign requests are only marked.", "Kampanya istekleri yalnız işaretleniyor."))
+    if do == "site_ai":
+        name, purpose = site_name(), str(form.get("purpose", ""))
+        if purpose not in bots.PURPOSES or value not in bots.AI_CHOICES:
+            raise ValueError(t("Unknown AI bot policy.", "Bilinmeyen YZ botu politikası."))
+        st.site(name).setdefault("ai", {})[purpose] = value
+        st.note("site_ai", f"{name}: {purpose} {value}", who, now)
+        what = pages.purpose_name(purpose)
+        return {"pass": t(f"{name}: {what} bots pass.", f"{name}: {what} botları geçer."),
+                "refuse": t(f"{name}: {what} bots are blocked.", f"{name}: {what} botları engellenir."),
+                "default": t(f"{name}: {what} bots follow the bot policy.", f"{name}: {what} botları bot politikasına uyar.")}[value]
     if do == "unblock":
         ip = address()
         if st.blocks.pop(ip, None) is None:

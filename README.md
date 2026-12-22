@@ -10,7 +10,7 @@ their own exploits and keep going at machine speed. AgentMirage is an awareness 
 practical sensor: it shows you whether they are already knocking, and gives you a way to
 stop them.
 
-> Status: 0.2.5, active development. Runs in production in front of a few small sites. Expect the
+> Status: 0.3.0, active development. Runs in production in front of a few small sites. Expect the
 > rule catalog to change often.
 
 > **How this was built.** Most of the code, rules and documentation were written by an AI
@@ -31,6 +31,10 @@ stop them.
 **Clients, `/24` campaigns & fingerprint clusters.** Rotating-IP botnets sharing one HTTP header fingerprint and coordinated subnet bursts grouped above the risk-scored client list.
 
 ![Clients page showing coordinated subnet campaigns, rotating-IP fingerprint clusters, and riskiest clients](docs/img/clients.png)
+
+**Collection campaigns.** One collector behind hundreds of addresses, shown as one, and how many clients load a page like a browser.
+
+![Campaigns page with two collection campaigns, the page check per site and the campaign defence switch](docs/img/campaigns.png)
 
 **Game trap.** Blocked tools are sent to a fake operator sign-in whose target cannot be reached. The
 console shows who is playing right now, for how long, and whether a script or a model picks the moves.
@@ -160,8 +164,8 @@ up points for it or block it as a whole; in block mode it refuses the bad reques
 ## Bots
 
 A site can refuse every client that says it is automated (`bots: block` under the site in the
-config): "…bot/2.1", "python-requests", "curl/8", an empty User-Agent. Search and AI crawlers
-pass only from their operator's own addresses: Google, Bing, Apple, DuckDuckGo and OpenAI publish
+config): "…bot/2.1", "python-requests", "curl/8", an empty User-Agent. Search crawlers
+pass only from their operator's own addresses: Google, Bing, Apple and DuckDuckGo publish
 theirs, Yandex is checked by reverse DNS. The admin container keeps that list (`crawlers.json`
 next to the database); the proxy needs no internet access. Link previews (Telegram, WhatsApp,
 Slack, …) pass on the User-Agent alone. A verified crawler is never scored, on any site; a copy of
@@ -169,6 +173,21 @@ its User-Agent from another address is a declared bot. The list is `agentmirage/
 The address of a refused bot is closed for 24 hours on that site only. A request for `.env`, `.git`
 or an admin panel is refused there too, at the first request and whatever the User-Agent; if the site
 does run WordPress or another such panel, turn `probe.admin_panels` off for it.
+
+**AI companies' bots** are sorted by what they collect a page for, as each company states it: model
+training, AI search, or a page a person asked for. Each site can pass or block each purpose, on the Bots
+page or in the config; without a choice they follow the bot policy (OpenAI's pass, from OpenAI's addresses).
+
+```yaml
+sites:
+  example.org:
+    bots: block
+    ai_bots: {training: refuse, search: pass, user: pass}
+```
+
+Most of these companies publish their bots' addresses, and a copy of the name from elsewhere is refused. Meta and
+Keenable do not, so their bots can only be let in by name; they stay scored by what they do. A blocked AI
+bot can still read `robots.txt`.
 
 An API's real clients are programs too, so use `bots: hostile` there. curl, Python and an empty
 User-Agent pass; attack tools (sqlmap, Nuclei, ffuf, ...), copies of a crawler's User-Agent and
@@ -178,6 +197,22 @@ looks like an ordinary client is not recognised. The Bots page therefore counts 
 kind of client, without keeping addresses, so you can see whether someone copies the data.
 
 Check one client: `agentmirage crawlers --check "<User-Agent>" <IP>`.
+
+## Wrong blocks and collection campaigns
+
+**A blocked visitor sees a reference code.** Set `contact:` under a site to show an e-mail address or a page
+next to it. Enter the code on the console's Blocked visitors page to see what was refused and why, and let the
+address through with one click.
+
+**The page check** tells browsers from programs that copy one. Every HTML page names a tiny picture in a
+`Link` header; browsers fetch it, scripts usually do not. The console shows how many clients did, and lists blocked
+ones that did as possible mistakes. It needs a Content-Security-Policy that allows the site's own images
+(`img-src 'self'`), and a real browser driven by a script passes it. Turn it off with `page_check: false`.
+
+**A collection campaign** is one collector behind hundreds of addresses, each asking for a page or two. Blocking the
+addresses helps little, because most never come back. The Campaigns page shows it as one row. With the campaign defence
+switched on (it is off by default), block mode refuses its requests by behaviour; a visitor who loaded a page like a
+browser is never refused by it. Leave it on "only mark" for a few days and look at the possible mistakes first.
 
 ## The console
 

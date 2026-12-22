@@ -31,19 +31,42 @@ crawlers:
   - name: duckduckgo
     user_agent: "DuckDuckBot|DuckAssistBot"
     ranges: [https://duckduckgo.com/duckduckbot.json]
-  # AI search and training crawlers that publish their addresses. Remove an entry to refuse that crawler too
-  # (robots.txt is the polite way to say no; this is for when it is ignored).
-  - name: openai
-    user_agent: "GPTBot|OAI-SearchBot|ChatGPT-User"
-    ranges:
-      - https://openai.com/gptbot.json
-      - https://openai.com/searchbot.json
-      - https://openai.com/chatgpt-user.json
-
   # Uptime monitors check that the site answers (HEAD / every few minutes). Remove one you do not use.
   - name: uptimerobot
     user_agent: "UptimeRobot/"
     ranges: [https://uptimerobot.com/inc/files/ips/IPv4andIPv6.txt]
+
+# AI companies' bots, by what they collect a page for. Each site chooses per purpose (`ai_bots` in the config, or the
+# Bots page): let them pass, refuse them, or follow the site's bot policy (the default).
+#   training  the page may end up in a model's training data
+#   search    the page is indexed so that an AI search or assistant can find and cite it
+#   user      a person (or an agent working for one) asked for this page just now
+# The purpose is the operator's own statement, read on 2026-12-22 from the page in `about`. An operator that says
+# "training or product improvement" is listed as training. With `ranges`, only those addresses count; a copy of the
+# User-Agent from elsewhere is a declared bot. Without them the name cannot be checked: such a bot can be let in, but
+# stays scored by its behaviour. `default: pass` is OpenAI's treatment from before this list existed.
+ai_bots:
+  - {name: GPTBot, operator: OpenAI, purpose: training, user_agent: "GPTBot", ranges: [https://openai.com/gptbot.json], default: pass, was: openai, about: "https://platform.openai.com/docs/bots"}
+  - {name: OAI-SearchBot, operator: OpenAI, purpose: search, user_agent: "OAI-SearchBot", ranges: [https://openai.com/searchbot.json], default: pass, was: openai, about: "https://platform.openai.com/docs/bots"}
+  - {name: ChatGPT-User, operator: OpenAI, purpose: user, user_agent: "ChatGPT-User", ranges: [https://openai.com/chatgpt-user.json], default: pass, was: openai, about: "https://platform.openai.com/docs/bots"}
+  - {name: ClaudeBot, operator: Anthropic, purpose: training, user_agent: "ClaudeBot", ranges: [https://claude.com/crawling/bots.json], about: "https://support.claude.com/en/articles/8896518"}
+  - {name: Claude-SearchBot, operator: Anthropic, purpose: search, user_agent: "Claude-SearchBot", ranges: [https://claude.com/crawling/bots.json], about: "https://support.claude.com/en/articles/8896518"}
+  - {name: Claude-User, operator: Anthropic, purpose: user, user_agent: "Claude-User", ranges: [https://claude.com/crawling/bots.json], about: "https://support.claude.com/en/articles/8896518"}
+  - {name: PerplexityBot, operator: Perplexity, purpose: search, user_agent: "PerplexityBot", ranges: [https://www.perplexity.com/perplexitybot.json], about: "https://docs.perplexity.ai/guides/bots"}
+  - {name: Perplexity-User, operator: Perplexity, purpose: user, user_agent: "Perplexity-User", ranges: [https://www.perplexity.com/perplexity-user.json], about: "https://docs.perplexity.ai/guides/bots"}
+  - {name: Amazonbot, operator: Amazon, purpose: training, user_agent: "Amazonbot", ranges: [https://amzndevresources.com/amazonbot/amazonbot-ip-addresses.json], about: "https://developer.amazon.com/amazonbot"}
+  - {name: Amzn-SearchBot, operator: Amazon, purpose: search, user_agent: "Amzn-SearchBot", ranges: [https://amzndevresources.com/amazonbot/searchbot-ip-addresses.json], about: "https://developer.amazon.com/amazonbot"}
+  - {name: Amzn-User, operator: Amazon, purpose: user, user_agent: "Amzn-User", ranges: [https://amzndevresources.com/amazonbot/amznuser-ip-addresses.json], about: "https://developer.amazon.com/amazonbot"}
+  - {name: MistralAI-Training, operator: Mistral, purpose: training, user_agent: "MistralAI-Training", about: "https://docs.mistral.ai/robots"}
+  - {name: MistralAI-Index, operator: Mistral, purpose: search, user_agent: "MistralAI-Index", ranges: [https://mistral.ai/mistralai-index-ips.json], about: "https://docs.mistral.ai/robots"}
+  - {name: MistralAI-User, operator: Mistral, purpose: user, user_agent: "MistralAI-User", ranges: [https://mistral.ai/mistralai-user-ips.json], about: "https://docs.mistral.ai/robots"}
+  - {name: meta-externalagent, operator: Meta, purpose: training, user_agent: "meta-externalagent", about: "https://developers.facebook.com/docs/sharing/webmasters/web-crawlers"}
+  - {name: meta-webindexer, operator: Meta, purpose: search, user_agent: "meta-webindexer", about: "https://developers.facebook.com/docs/sharing/webmasters/web-crawlers"}
+  - {name: meta-externalfetcher, operator: Meta, purpose: user, user_agent: "meta-externalfetcher", about: "https://developers.facebook.com/docs/sharing/webmasters/web-crawlers"}
+  - {name: Reflectionbot, operator: Reflection AI, purpose: training, user_agent: "Reflectionbot", ranges: [https://reflection.ai/bot/ips.json], about: "https://reflection.ai/bot"}
+  - {name: KeenableBot, operator: Keenable, purpose: search, user_agent: "KeenableBot", about: "https://keenable.ai/bot"}
+  - {name: Keenable-User, operator: Keenable, purpose: user, user_agent: "Keenable-User", about: "https://keenable.ai/bot"}
+  - {name: CCBot, operator: Common Crawl, purpose: training, user_agent: "CCBot", ranges: [https://index.commoncrawl.org/ccbot.json], about: "https://commoncrawl.org/ccbot"}
 
 # Link previews: chat apps and social sites fetch the one page someone shared. Allowed by user agent alone (they
 # publish no addresses); a client that copies one is still scored by its behaviour.

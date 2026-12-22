@@ -10,7 +10,11 @@ What can be changed:
 * ``allow_ips``: addresses and networks never scored, on top of the config's.
 * ``blocks``: an address refused until a time, whatever its score and the mode.
 * ``clears``: an address whose score and block window were reset at that time.
-* ``sites``: per site, ``bots`` (allow / hostile / block) and the rule ids turned off (``disable``).
+* ``passes``: an address let through until a time although it scored or looked like a bot (a mistake the owner undid
+  from a reference code). Attack tools, hostile probes and attack payloads are still refused.
+* ``sites``: per site, ``bots`` (allow / hostile / block), ``ai`` (AI bots by purpose: pass / refuse) and the rule ids
+  turned off (``disable``).
+* ``campaign_defence``: refuse the requests of a recognised collection campaign (campaigns.py); off unless switched on.
 * ``crawlers_off``: crawler names from rules/bots.yaml that no longer pass; ``previews``: whether link previews pass.
 * ``game``: whether the game trap (game.py) is on; off unless someone switches it on.
 * ``signatures``: User-Agent markers approved on the Proposals page (feeds.py), applied on top of the catalog.
@@ -27,7 +31,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .bots import POLICIES
+from .bots import AI_CHOICES, POLICIES, PURPOSES
 from .syslog_out import SyslogConfig
 from .webhook import WebhookConfig
 
@@ -41,11 +45,13 @@ class Settings:
     allow_ips: list[str] = field(default_factory=list)
     blocks: dict[str, float] = field(default_factory=dict)
     clears: dict[str, float] = field(default_factory=dict)
+    passes: dict[str, float] = field(default_factory=dict)
     sites: dict[str, dict[str, Any]] = field(default_factory=dict)
     crawlers_off: list[str] = field(default_factory=list)
     previews: bool = True
     game: bool = False
     tarpit: bool = False
+    campaign_defence: bool = False
     community_share: bool = False
     signatures: list[dict[str, Any]] = field(default_factory=list)
     syslog: dict[str, Any] = field(default_factory=dict)
@@ -134,6 +140,16 @@ class Watcher:
         return True
 
 
+def ai_choices(base: Any, own: Any) -> dict[str, str]:
+    """A site's choice per purpose, the console's over the config's. "default" (follow the bot policy) is left out."""
+    out = {}
+    for p in PURPOSES:
+        v = next((d[p] for d in (own, base) if isinstance(d, dict) and d.get(p) in AI_CHOICES), "default")
+        if v != "default":
+            out[p] = v
+    return out
+
+
 def effective(base_mode: str, config: dict[str, Any], s: Settings) -> dict[str, Any]:
     """What the proxy applies: the config with the console's settings on top (same rules as Sensor.apply_settings)."""
     sites = {}
@@ -144,6 +160,7 @@ def effective(base_mode: str, config: dict[str, Any], s: Settings) -> dict[str, 
             "hosts": list(sc.get("hosts") or []),
             "bots": own.get("bots") if own.get("bots") in POLICIES else base_bots,
             "base_bots": base_bots,
+            "ai": ai_choices(sc.get("ai_bots"), own.get("ai")),
             "disable": list(own["disable"]) if isinstance(own.get("disable"), list) else list(sc.get("disable") or []),
         }
     base_syslog = SyslogConfig.from_env(SyslogConfig.from_dict(config.get("syslog")))
@@ -154,4 +171,4 @@ def effective(base_mode: str, config: dict[str, Any], s: Settings) -> dict[str, 
             "allow_base": [str(x) for x in config.get("allow_ips") or []], "allow_extra": list(s.allow_ips),
             "sites": sites, "syslog": eff_syslog.to_dict(), "syslog_enabled": eff_syslog.enabled,
             "webhook": eff_wh.public_dict(), "webhook_cfg": eff_wh.to_dict(), "webhook_enabled": eff_wh.enabled,
-            "tarpit": s.tarpit is True, "community_share": s.community_share is True}
+            "tarpit": s.tarpit is True, "campaign_defence": s.campaign_defence is True, "community_share": s.community_share is True}

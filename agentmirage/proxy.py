@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
+import json
 import logging
 import os
 import re
@@ -30,12 +31,12 @@ from aiohttp import ClientError, ClientSession, ClientTimeout, WSMsgType, web
 from multidict import CIMultiDict, CIMultiDictProxy
 from urllib.parse import unquote
 
-from . import blocklist, bots, campaigns, catalog, env, fingerprint, game, llm_guard, redis_state, settings, syslog_out, tarpit, webhook
+from . import blocklist, bots, campaigns, catalog, env, fingerprint, game, llm_guard, pagecheck, redis_state, refusal, settings, syslog_out, tarpit, webhook
 from .deception import decoy_env, inject_comment, robots_with_trap, trap_body, traps_for
-from .engine import Event, IpState, Request as EngineRequest, Rules, ua_family
+from .engine import Event, IpState, Request as EngineRequest, Rules, _is_asset, ua_family
 from .static import StaticSite, file_bytes, is_html
 from .store import Store, day_of
-from .traffic import Traffic
+from .traffic import Traffic, unit
 
 log = logging.getLogger("agentmirage")
 SENSOR = web.AppKey("sensor", object)
@@ -43,6 +44,7 @@ HOUSEKEEPING = web.AppKey("housekeeping", asyncio.Task)
 COUNTER = web.AppKey("counter", asyncio.Task)
 VERDICT_RUNNER = web.AppKey("verdict_runner", web.AppRunner)
 REQ_KIND = web.RequestKey("kind", str)
+REQ_PAGE = web.RequestKey("page", bool)      # an HTML page that names the page check's picture went out
 
 HOP_BY_HOP = {
     "connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "proxy-connection", "te", "trailer",
@@ -83,6 +85,11 @@ def _host_name(host: str | None) -> str:
     if h.startswith("[") and "]" in h:
         return h[1:h.find("]")].lower()
     return h.split(":")[0].lower()
+
+
+def is_prefetch(headers: Any) -> bool:
+    """A page the browser fetches in advance; nobody has opened it yet."""
+    return "prefetch" in (headers.get("sec-purpose", "") + headers.get("purpose", "") + headers.get("x-moz", "")).lower()
 
 
 def passed() -> web.Response:
@@ -130,6 +137,9 @@ class Site:
     payloads: str = "score"       # "refuse": a strict_rules payload is refused on the first request
     payload_exempt: list[str] = field(default_factory=list)   # path prefixes where honest input looks hostile
     ai_endpoints: list[str] = field(default_factory=list)     # path prefixes for LLM/MCP prompt-injection & DoS guard
+    ai_bots: dict[str, str] = field(default_factory=dict)     # purpose -> "pass" / "refuse" (bots.ai_verdict)
+    page_check: bool = True       # name a small picture in a header of every page (pagecheck.py)
+    contact: str = ""             # shown on the 403 page: an e-mail address or an https:// page
 
 
 @dataclass
@@ -172,6 +182,14 @@ class Config:
             ai_eps = s.get("ai_endpoints") or []
             if not (isinstance(ai_eps, list) and all(isinstance(x, str) and x.startswith("/") for x in ai_eps)):
                 raise ValueError(f"site {name}: ai_endpoints must be a list of paths starting with /")
+            ai_bots = s.get("ai_bots") or {}
+            if not (isinstance(ai_bots, dict) and set(ai_bots) <= set(bots.PURPOSES)
+                    and all(v in bots.AI_CHOICES for v in ai_bots.values())):
+                raise ValueError(f"site {name}: ai_bots takes {', '.join(bots.PURPOSES)}, each {', '.join(bots.AI_CHOICES)}")
+            try:
+                contact = refusal.valid_contact(s["contact"]) if s.get("contact") else ""
+            except ValueError as exc:
+                raise ValueError(f"site {name}: {exc}") from None
             sites.append(Site(
                 name=name,
                 hosts=[h.lower() for h in s["hosts"]],
@@ -185,6 +203,9 @@ class Config:
                 payloads=s.get("payloads", "score"),
                 payload_exempt=list(exempt),
                 ai_endpoints=list(ai_eps),
+                ai_bots=settings.ai_choices(ai_bots, None),
+                page_check=s.get("page_check", True) is not False,
+                contact=contact,
             ))
         return Config(
             mode=mode,
@@ -220,7 +241,7 @@ class Sensor:
             self._extend(s.rules)
         # what the config says; settings.json (written from the console) is applied on top of it
         self.base = {"mode": cfg.mode, "allow": list(cfg.allow_ips), "syslog": cfg.syslog, "webhook": cfg.webhook,
-                     "sites": {s.name: (s.bots, list(s.disable)) for s in cfg.sites}}
+                     "sites": {s.name: (s.bots, list(s.disable), dict(s.ai_bots)) for s in cfg.sites}}
         self.syslog = syslog_out.SyslogSender(cfg.syslog)
         self.webhook = webhook.WebhookSender(cfg.webhook)
         self.redis = redis_state.RedisState(cfg.redis_url) if cfg.redis_url else None
@@ -232,6 +253,17 @@ class Sensor:
         self.tarpit_on = False
         self.refused: dict[tuple[str, str, str], list[Any]] = {}     # (day, site, ip) -> [n, category, country]
         self.traffic = Traffic()
+        self.pages = pagecheck.PageCheck()
+        self.page_paths = {s.name: pagecheck.path_for(cfg.trap_seed, s.name) for s in cfg.sites if s.page_check}
+        self.campaigns = campaigns.CampaignTracker()
+        self.campaign_defence = False
+        self.campaign_loads: dict[tuple[str, str, str], int] = {}           # (day, site, fingerprint) -> clients
+        self.in_campaign: dict[tuple[str, str], tuple[str, float]] = {}     # (site, client) -> (fingerprint, time)
+        self.refusal_secret = cfg.trap_seed or refusal.new_secret()
+        self.open_refusals: dict[str, dict[str, Any]] = {}                  # code -> row not written yet
+        self.loaded_refusals: set[str] = set()                              # codes whose 403 page was loaded
+        self.passes: dict[str, float] = {}
+        self.ai_off: set[str] = set()
         self.arcade = game.Arcade(self.store)
         self.store.game_paths({s.name: t.game_path for s in cfg.sites if (t := traps_for(cfg.trap_seed, s.name))})
         self.allow = list(cfg.allow_ips)
@@ -251,7 +283,7 @@ class Sensor:
         rules.index[MANUAL_RULE["id"]] = MANUAL_RULE
         rules.index[fingerprint.RULE_ID] = fingerprint.RULE
         rules.index[tarpit.RULE_ID] = tarpit.RULE
-        rules.index.update({r["id"]: r for r in (*game.RULES, *llm_guard.RULES)})
+        rules.index.update({r["id"]: r for r in (*game.RULES, *llm_guard.RULES, bots.AI_RULE, campaigns.RULE)})
         for cat in (bots.CATEGORY, MANUAL_RULE["category"], llm_guard.UNINSPECTED_CATEGORY):
             if cat not in rules.categories:   # appended: stored ranks of the other categories stay valid
                 rules.categories.append(cat)
@@ -273,23 +305,26 @@ class Sensor:
         self.allow = self.base["allow"] + extra
         self.blocks = {ip: float(t) for ip, t in st.blocks.items()}
         self.clears = {ip: float(t) for ip, t in st.clears.items()}
+        self.passes = {ip: float(t) for ip, t in st.passes.items()}
+        self.campaign_defence = st.campaign_defence is True
         known = {s["id"] for s in self.compiled["signatures"]}
         extras = [s for s in settings.valid_signatures(st.signatures) if s["id"] not in known]
         extras_changed = extras != self.extras
         self.extras = extras
         data = {**self.compiled, "signatures": [*self.compiled["signatures"], *extras]} if extras else self.compiled
         for site in self.cfg.sites:
-            bots_base, disable_base = self.base["sites"][site.name]
+            bots_base, disable_base, ai_base = self.base["sites"][site.name]
             own = st.sites.get(site.name) or {}
+            site.ai_bots = settings.ai_choices(ai_base, own.get("ai"))
             site.bots = own.get("bots") if own.get("bots") in bots.POLICIES else bots_base
             disable = list(own["disable"]) if isinstance(own.get("disable"), list) else disable_base
             if extras_changed or sorted(disable) != sorted(site.disable):
                 site.disable = disable
                 site.rules = Rules(data, disable)
                 self._extend(site.rules)
-        off = set(st.crawlers_off)
+        off = self.ai_off = set(st.crawlers_off)
         self.bots = bots.Policy(tuple(c for c in self.policy.crawlers if c.name not in off),
-                                self.policy.previews if st.previews else NEVER, self.policy.declared)
+                                self.policy.previews if st.previews else NEVER, self.policy.declared, self.policy.ai)
         self.syslog.configure(syslog_out.SyslogConfig.from_dict(st.syslog) if st.syslog else self.base["syslog"])
         self.webhook.configure(webhook.WebhookConfig.from_dict(st.webhook) if st.webhook else self.base["webhook"])
         log.info("settings applied: mode=%s, %d extra allowed, %d manual blocks, %d approved markers", self.mode,
@@ -351,7 +386,8 @@ class Sensor:
         if rules is None:
             return
         doc = blocklist.collect(list(self.states.items()), self.blocks, rules.categories, now, self.mode,
-                                lambda ip: _in(ip, self.allow) or rules.shared_name(ip) is not None)
+                                lambda ip: (_in(ip, self.allow) or rules.shared_name(ip) is not None
+                                            or self.passes.get(unit(ip), 0) > now))
         try:
             blocklist.write(Path(self.cfg.db_path).parent / blocklist.FILE_NAME, doc)
         except OSError as exc:
@@ -392,16 +428,94 @@ class Sensor:
             except Exception:
                 log.exception("traffic counter write failed")
                 self.traffic.restore(rows)
+        if page_rows := self.pages.take():
+            try:
+                self.store.add_pages(page_rows)
+            except Exception:
+                log.exception("page-load counter write failed")
+                self.pages.restore(page_rows)
+        self.flush_refusals()
+        if self.campaign_loads:
+            loads, self.campaign_loads = self.campaign_loads, {}
+            try:
+                self.store.add_campaign_loads(loads)
+            except Exception:
+                log.exception("campaign counter write failed")
+                self.campaign_loads = loads
 
-    def refusal(self, traps: Any, rules: Rules, ua: str, hits: list[str]) -> web.Response:
-        """403 with the agent notice. With the game trap on, tools (not ordinary browsers, not crawlers) also read
-        where the fake sign-in is; a visitor refused by mistake is never sent there."""
-        text = f"403 Forbidden\n\n{self.notice}\n"
-        tool = (ua_family(ua) not in ("browser", "bot")
-                or any(rules.index.get(h, {}).get("category") == "ai_framework" for h in hits))
-        if self.game_on and traps and tool:
-            text += f"\nOperators and their automated clients sign in at {traps.game_path}\n"
-        return web.Response(status=403, text=text, headers={"Cache-Control": "no-store"})
+    def flush_refusals(self) -> None:
+        if not self.open_refusals and not self.loaded_refusals:
+            return
+        rows, self.open_refusals = self.open_refusals, {}
+        loaded, self.loaded_refusals = self.loaded_refusals, set()
+        try:
+            self.store.add_refusals(list(rows.values()), loaded)
+        except Exception:
+            log.exception("refusal records not written")
+            if len(rows) < refusal.MAX_OPEN:
+                self.open_refusals, self.loaded_refusals = rows, loaded
+
+    def find_campaigns(self, now: float | None = None) -> None:
+        """Called with the counters, every FLUSH_EVERY seconds."""
+        now = time.time() if now is None else now
+        before = set(self.campaigns.active)
+        try:
+            self.campaigns.evaluate(now, lambda site, client: self.pages.known(site, client, now), self.pages.proven)
+        except Exception:      # the counters' loop must go on
+            log.exception("campaign check failed")
+            return
+        for site, fp in set(self.campaigns.active) - before:
+            log.info("campaign on %s: fingerprint %s", site, fp)
+        self.in_campaign = {k: v for k, v in self.in_campaign.items() if now - v[1] < pagecheck.MATCH}
+
+    def picture(self, site: Site, ip: str, now: float) -> web.Response:
+        """The page check's picture. Always answered, also to a refused client: that is how a mistake shows."""
+        if not _in(ip, self.allow):
+            day = day_of(now)
+            self.pages.load(day, site.name, ip, now)
+            code = refusal.code_for(self.refusal_secret, day, site.name, ip)
+            page = self.pages.opened.get((site.name, unit(ip)))
+            fp, t = self.in_campaign.pop((site.name, unit(ip)), ("", 0.0))
+            if page is not None and page[1] and now - page[0] <= pagecheck.MATCH:
+                self.loaded_refusals.add(code)
+            elif fp and now - t <= pagecheck.MATCH:
+                key = (day, site.name, fp)
+                self.campaign_loads[key] = self.campaign_loads.get(key, 0) + 1
+        return web.Response(body=pagecheck.PIXEL, headers=pagecheck.HEADERS)
+
+    def refuse(self, site: Site, request: Any, ip: str, ua: str, hits: list[str], reason: str, now: float,
+               fp: str | None = None, traps: Any = None, verdict: bool = False) -> web.Response:
+        """The 403 answer with its reference code (refusal.py). A browser gets a page, everything else plain text with
+        the agent notice. With the game trap on, tools (not ordinary browsers, not crawlers) also read where the fake
+        sign-in is; a visitor refused by mistake is never sent there."""
+        assert site.rules is not None
+        family = ua_family(ua)
+        code = refusal.code_for(self.refusal_secret, day_of(now), site.name, ip)
+        row = self.open_refusals.get(code)
+        if row is None:
+            if len(self.open_refusals) >= refusal.MAX_OPEN:
+                self.flush_refusals()
+            self.open_refusals[code] = {
+                "code": code, "site": site.name, "ip": ip, "first": now, "last": now, "n": 1, "reason": reason,
+                "hits": json.dumps(hits), "method": request.method, "path": request.path[:512], "ua": ua[:512],
+                "country": request.headers.get("cf-ipcountry"), "hfp": fp}
+        else:
+            row["last"], row["n"] = now, row["n"] + 1
+        headers = {"Cache-Control": "no-store", **({VERDICT_HEADER: "refuse"} if verdict else {})}
+        if family == "browser" and request.method == "GET" and "text/html" in request.headers.get("accept", "").lower():
+            pixel = None if verdict else self.page_paths.get(site.name)
+            if pixel and not is_prefetch(request.headers):
+                self.pages.view(day_of(now), site.name, ip, ua, True, now)
+            body = refusal.page(code, self.notice, accept_language=request.headers.get("accept-language", ""),
+                                contact=site.contact, pixel=pixel, retry=reason == "campaign" and pixel is not None)
+            return web.Response(status=403, text=body, content_type="text/html", headers={
+                **headers, "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; "
+                                                      "base-uri 'none'; frame-ancestors 'none'"})
+        tool = (family not in ("browser", "bot")
+                or any(site.rules.index.get(h, {}).get("category") == "ai_framework" for h in hits))
+        extra = (f"\nOperators and their automated clients sign in at {traps.game_path}\n"
+                 if self.game_on and traps and tool else "")
+        return web.Response(status=403, text=refusal.text(code, self.notice, extra), headers=headers)
 
     async def read_small_body(self, request: Any, limit: int, prefix: bool = False) -> tuple[bytes | None, bool]:
         """Read up to ``limit`` bytes of a text/form/JSON/XML body, including chunked requests.
@@ -482,6 +596,8 @@ class Sensor:
         rules = site.rules   # settings may have rebuilt it
         traps = None if verdict else traps_for(self.cfg.trap_seed, site.name)
         in_game = self.game_on and traps is not None and request.path.startswith(traps.game_path)
+        if not verdict and request.path == self.page_paths.get(site.name):
+            return self.picture(site, ip, time.time())
         if _in(ip, self.allow):
             if in_game:        # the owner trying it out: shown as a test, never scored
                 assert traps is not None
@@ -493,12 +609,21 @@ class Sensor:
             st = self.state(ip)
             self.observe(site, request, ip, ua, [MANUAL_RULE["id"]], [], 403, st, now)
             self.count_refused(site, request, ip, st, now)
-            return web.Response(status=403, text=f"403 Forbidden\n\n{self.notice}\n",
-                                headers={"Cache-Control": "no-store", **({VERDICT_HEADER: "refuse"} if verdict else {})})
+            return self.refuse(site, request, ip, ua, [MANUAL_RULE["id"]], "manual", now, verdict=verdict)
         kind, claimed = bots.classify(ua, ip, self.bots, self.verified)
         if kind in ("crawler", "preview"):
             request[REQ_KIND] = kind
-        if kind == "crawler":   # from its operator's own addresses: never scored, never trapped
+        ai_bot = self.bots.claimed(ua) if kind in ("ai", "ai-claimed") or claimed is not None else None
+        ai_says = None
+        if ai_bot is not None and ai_bot.purpose:
+            ai_says = bots.ai_verdict(ai_bot, kind, site.ai_bots, self.ai_off)
+            if kind != "bot":
+                request[REQ_KIND] = f"ai:{ai_bot.name}"
+            if ai_says is None:                 # the site's bot policy decides, as for any declared bot
+                kind, claimed = "bot", claimed if kind == "bot" else None
+            elif ai_says == "refuse" and request.path == "/robots.txt" and not verdict:
+                return await self.serve(request, site, None, ip)     # where it can read that it is not wanted
+        if kind == "crawler" or (kind == "ai" and ai_says == "pass"):   # from its operator's own addresses: never scored, never trapped
             return passed() if verdict else await self.serve(request, site, None, ip)
 
         ai = bool(site.ai_endpoints) and request.path.startswith(tuple(site.ai_endpoints))
@@ -524,7 +649,11 @@ class Sensor:
                 hits.append(llm_guard.UNINSPECTED_ID)
                 log.info("%s %s %s %s: body not fully inspected (%s)", site.name, ip, request.method,
                          request.path[:200], gap)
-        refused_bot = kind == "bot" and (site.bots == "block" or (site.bots == "hostile" and claimed is not None))
+        passing = self.passes.get(unit(ip), 0) > now          # let through by hand after a mistake
+        refused_ai = ai_says == "refuse"
+        if refused_ai:
+            hits.append(bots.AI_RULE_ID)
+        refused_bot = kind == "bot" and not refused_ai and not passing and (site.bots == "block" or (site.bots == "hostile" and claimed is not None))
         if refused_bot:
             hits.append(bots.RULE_ID)
         exempt = bool(site.payload_exempt) and request.path.startswith(tuple(site.payload_exempt))
@@ -532,6 +661,13 @@ class Sensor:
                 and fingerprint.RULE_ID not in hits):
             hits.append(fingerprint.RULE_ID)
         nav = rules.is_framework(ereq)
+        if (kind is None and request.method == "GET" and not nav and not passing and ua_family(ua) == "browser"
+                and not _is_asset(request.path) and campaigns.RULE_ID not in site.disable):
+            self.campaigns.record(site.name, fp, unit(ip), request.path[:512], ua,
+                                  fingerprint.correlates(hits, rules.index, exempt), now)
+            if self.campaigns.is_active(site.name, fp, now) and not self.pages.known(site.name, ip, now):
+                hits.append(campaigns.RULE_ID)
+                self.in_campaign[site.name, unit(ip)] = (fp, now)
 
         tp_prefix = None if verdict else (tarpit.tarpit_prefix(self.cfg.trap_seed, site.name) if self.tarpit_on else None)
         if tp_prefix and request.path.startswith(tp_prefix):
@@ -576,26 +712,29 @@ class Sensor:
             assert traps is not None
             return await self.play(request, site, traps.game_path, ip, ua, hits)
         if self.mode == "block":
-            local = sum(rules.index[h]["score"] for h in hits if h in rules.index)
+            mild = {fingerprint.RULE_ID} | rules.block_only if passing else set()
+            local = sum(rules.index[h]["score"] for h in hits if h in rules.index and h not in mild)
             refuse = local >= rules.scoring["levels"]["block"]
             if rules.shared_name(ip):          # judged request by request; the traps still answer
                 refuse = refuse or (trap is None and rules.refuse_alone(hits))
-            else:
+            elif not passing:
                 refuse = refuse or st.is_blocked(rules, now) or st.site_blocked.get(site.name, 0) > now
+            held = refuse                      # for an earlier score, or this request's own points
             if site.bots != "allow" and trap is None and rules.is_hostile(hits):
                 refuse = True
-            if site.bots == "block" and trap is None and rules.is_bot_blocked(hits):
+            if site.bots == "block" and trap is None and not passing and rules.is_bot_blocked(hits):
                 refuse = True      # an undeclared bot: it claims to be a browser and is not one
             if (site.payloads == "refuse" and trap is None and rules.is_strict(hits)
                     and not request.path.startswith(tuple(site.payload_exempt))):
                 refuse = True
-            if refuse:
-                self.observe(site, request, ip, ua, hits, marks, 403, st, now, nav, refused_bot, hfp=fp)
+            by_rule = refuse and not held
+            in_a_campaign = self.campaign_defence and campaigns.RULE_ID in hits and trap is None
+            if refuse or refused_ai or in_a_campaign:
+                self.observe(site, request, ip, ua, hits, marks, 403, st, now, nav, refused_bot or refused_ai, hfp=fp)
                 self.count_refused(site, request, ip, st, now)
-                resp403 = self.refusal(traps, rules, ua, hits)
-                if verdict:
-                    resp403.headers[VERDICT_HEADER] = "refuse"
-                return resp403
+                reason = ("ai" if refused_ai else "bot" if refused_bot else "rule" if by_rule
+                          else "score" if refuse else "campaign")
+                return self.refuse(site, request, ip, ua, hits, reason, now, fp, traps, verdict)
 
         if trap in ("comment", "robots"):
             payload, ctype = trap_body(trap, self.notice, traps.game_path if self.game_on and traps else None)
@@ -612,8 +751,10 @@ class Sensor:
             resp = passed()   # the status is unknown here: rules that wait for a 404 or a 200 stay quiet
         else:
             resp = await self.serve(request, site, traps, ip, body, body_complete)
+            if request.get(REQ_PAGE) and kind is None and not nav:
+                self.pages.view(day_of(now), site.name, ip, ua, False, time.time())
 
-        self.observe(site, request, ip, ua, hits, marks, resp.status, st, now, nav, refused_bot, hfp=fp)
+        self.observe(site, request, ip, ua, hits, marks, resp.status, st, now, nav, refused_bot or refused_ai, hfp=fp)
         return resp
 
     def observe(self, site: Site, request: web.Request, ip: str, ua: str, hits: list[str], marks: list[str],
@@ -639,7 +780,7 @@ class Sensor:
         if self.redis is not None and not shared:
             self.redis.save_later(ip, st)
         self.syslog.emit(ev, res)
-        if st.blocked_until > now and not shared and not _in(ip, self.allow):
+        if st.blocked_until > now and not shared and not _in(ip, self.allow) and self.passes.get(unit(ip), 0) <= now:
             self.webhook.notify_blocked(
                 ip, st.blocked_until, site=site.name, category=res["category"],
                 frameworks=res["frameworks"], rules=res["scored"], points=res["points"], source="score",
@@ -648,6 +789,15 @@ class Sensor:
                  round(res["points"]), ",".join(res["scored"]))
 
     # ------------------------------------------------------------ serving
+    def page_link(self, request: Any, site: Site) -> str | None:
+        """The page check's header value for an HTML page going to a browser, and note that a page was served."""
+        path = self.page_paths.get(site.name)
+        if (path is None or request.method != "GET" or is_prefetch(request.headers)
+                or ua_family(request.headers.get("user-agent", "")) != "browser"):
+            return None
+        request[REQ_PAGE] = True
+        return pagecheck.link_header(path)
+
     async def serve(self, request: web.Request, site: Site, traps, ip: str,
                     body: bytes | None = None, body_complete: bool = True) -> web.StreamResponse:
         if site.static is not None:
@@ -672,6 +822,8 @@ class Sensor:
         headers = dict(r.headers)
         if r.status == 200 and request.headers.get("if-none-match") == headers.get("ETag"):
             return web.Response(status=304, headers={k: v for k, v in headers.items() if k != "Content-Type"})
+        if is_html(headers) and r.status == 200 and (link := self.page_link(request, site)):
+            headers["Link"] = f"{headers['Link']}, {link}" if headers.get("Link") else link
         want_inject = bool(traps and site.inject_comment and is_html(headers) and r.status == 200)
         if not want_inject and r.file is not None and r.status == 200 and request.method == "GET":
             return web.FileResponse(r.file, headers=headers)
@@ -788,6 +940,8 @@ class Sensor:
                     continue
                 out.add(k, v)
             ctype = up.headers.get("content-type", "")
+            if up.status == 200 and ctype.startswith("text/html") and (link := self.page_link(request, site)):
+                out.add("Link", link)
             encoded = bool(up.headers.get("content-encoding"))
             is_robots = request.path == "/robots.txt" and request.method == "GET" and traps and not encoded
             want_inject = (traps and site.inject_comment and up.status == 200 and ctype.startswith("text/html")
@@ -846,6 +1000,7 @@ async def _counter(app: web.Application) -> None:
     while True:
         await asyncio.sleep(FLUSH_EVERY)
         sensor.flush_refused()
+        sensor.find_campaigns()
         sensor.write_blocklist()
 
 

@@ -126,6 +126,9 @@ def daily_text(db: sqlite3.Connection, day: dt.date, mode: str, extra: str | Non
     section(t("Most active attackers", "En çok istek gönderen saldırganlar"),
             [f"{a['ip']} ({origin(a)}): {num(a['n'])} {req} → {a['site']}" for a in s["top"][:3]])
     section(t("Most triggered attack rules", "En sık tetiklenen saldırı kuralları"), [f"{r}: {num(n)}" for r, n in s["rules"][:5]])
+    for c in s["campaigns"][:3]:
+        lines += ["", t(f"Collection campaign on {c['site']}: {num(c['ips'])} IPs, {num(c['requests'])} requests, {num(c['refused'])} refused ({c['section']})",
+                        f"{c['site']} üzerinde veri toplama kampanyası: {num(c['ips'])} IP, {num(c['requests'])} istek, {num(c['refused'])} engellendi ({c['section']})")]
     if s["passed"]:
         lines += ["", t(f"Suspicious but not refused: {num(s['passed'])} IPs", f"Şüpheli ama engellenmeyen: {num(s['passed'])} IP")]
     g = s["game"]

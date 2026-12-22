@@ -113,7 +113,8 @@ def main(argv: list[str] | None = None) -> int:
         policy, path = bots.Policy.load(), Path(args.db).parent / bots.FILE_NAME
         if args.check:
             kind, name = bots.classify(args.check[0], args.check[1], policy, bots.Verified(path, check_every=0))
-            print(json.dumps({"kind": kind, "crawler": name}))
+            bot = policy.claimed(args.check[0])
+            print(json.dumps({"kind": kind, "crawler": name} | ({"purpose": bot.purpose} if bot and bot.purpose else {})))
             return 0
         data = bots.refresh(path, policy, args.db if Path(args.db).exists() else None, force=True)
         for name, nets in sorted(data["ranges"].items()):

@@ -39,7 +39,7 @@ class Classify(unittest.TestCase):
     def test_crawlers_count_only_from_their_own_addresses(self):
         self.assertEqual(self.kind(GOOGLEBOT, "66.249.66.1"), ("crawler", "google"))
         self.assertEqual(self.kind(GOOGLEBOT, "2001:4860:4801:10::1"), ("crawler", "google"))
-        self.assertEqual(self.kind(GPTBOT, "74.7.243.196"), ("crawler", "openai"))
+        self.assertEqual(self.kind(GPTBOT, "74.7.243.196"), ("ai", "GPTBot"))
         self.assertEqual(self.kind(YANDEX, "5.255.253.1"), ("crawler", "yandex"))
         self.assertEqual(self.kind(YANDEX, "5.255.253.2"), ("bot", "yandex"))
         self.assertEqual(self.kind(GOOGLEBOT, "74.7.243.196"), ("bot", "google"))   # someone else's range
@@ -48,10 +48,11 @@ class Classify(unittest.TestCase):
     def test_declared_previews_and_browsers(self):
         for ua in ("curl/8.18.0", "python-requests/2.32.5", "Go-http-client/2.0", "", "  ",
                    "Mozilla/5.0 (compatible; MJ12bot/v1.4.8; http://mj12bot.com/)", "Mozilla/5.0 (compatible; GoHarvest/1.0)",
-                   "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; ClaudeBot/1.0)",
                    "Mozilla/5.0 (compatible; AhrefsBot/7.0; +http://ahrefs.com/robot/)", "Scrapy/2.13",
                    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/142.0"):
             self.assertEqual(self.kind(ua), ("bot", None), ua)
+        self.assertEqual(self.kind("Mozilla/5.0 (compatible; ClaudeBot/1.0)"), ("ai-claimed", "ClaudeBot"))   # no list yet
+        self.assertEqual(self.kind(GPTBOT), ("bot", "GPTBot"))                                                # not on the list
         for ua in ("TelegramBot (like TwitterBot)", "WhatsApp/2.23.20.0", "facebookexternalhit/1.1",
                    "Mozilla/5.0 (compatible; Discordbot/2.0; +https://discordapp.com)", "Slackbot-LinkExpanding 1.0"):
             self.assertEqual(self.kind(ua), ("preview", None), ua)
@@ -60,14 +61,14 @@ class Classify(unittest.TestCase):
             self.assertEqual(self.kind(ua), (None, None), ua)
 
     def test_file_changes_are_picked_up_and_a_broken_file_keeps_the_last_list(self):
-        self.assertEqual(self.kind(GPTBOT, "74.7.243.196")[0], "crawler")
+        self.assertEqual(self.kind(GPTBOT, "74.7.243.196")[0], "ai")
         self.path.write_text(json.dumps({"ranges": {}}))
         import os
         os.utime(self.path, (1, 1))
-        self.assertEqual(self.kind(GPTBOT, "74.7.243.196")[0], "bot")
+        self.assertEqual(self.kind(GPTBOT, "74.7.243.196")[0], "ai-claimed")
         self.path.write_text("{broken")
         os.utime(self.path, (2, 2))
-        self.assertEqual(self.kind(GPTBOT, "74.7.243.196")[0], "bot")   # still the last good list
+        self.assertEqual(self.kind(GPTBOT, "74.7.243.196")[0], "ai-claimed")   # still the last good list
         self.assertFalse(bots.Verified(None).ok("google", "66.249.66.1"))
 
     def test_policy_regexes_follow_the_catalog_subset(self):
@@ -104,7 +105,7 @@ class Refresh(unittest.TestCase):
                 return range_file("74.7.243.0/24")
             return range_file("66.249.64.0/19", "2001:4860:4801::/48") if "google" in url else range_file("1.2.3.0/24")
         data = bots.refresh(self.path, POLICY, now=1000, fetch=fetch)
-        self.assertEqual(data["ranges"]["openai"], ["74.7.243.0/24"])
+        self.assertEqual(data["ranges"]["GPTBot"], ["74.7.243.0/24"])
         self.assertIn("2001:4860:4801::/48", data["ranges"]["google"])
         n = len(calls)
         bots.refresh(self.path, POLICY, now=2000, fetch=fetch)
@@ -113,8 +114,8 @@ class Refresh(unittest.TestCase):
         def down(url):
             raise OSError("no route")
         data = bots.refresh(self.path, POLICY, now=1000 + bots.RANGES_EVERY + 1, fetch=down)
-        self.assertEqual(data["ranges"]["openai"], ["74.7.243.0/24"])   # kept
-        self.assertEqual(json.loads(self.path.read_text())["ranges"]["openai"], ["74.7.243.0/24"])
+        self.assertEqual(data["ranges"]["GPTBot"], ["74.7.243.0/24"])   # kept
+        self.assertEqual(json.loads(self.path.read_text())["ranges"]["GPTBot"], ["74.7.243.0/24"])
 
     def test_reverse_dns_confirms_only_names_in_the_crawlers_domains(self):
         self.event("5.255.253.1", YANDEX, [bots.RULE_ID])

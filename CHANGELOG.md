@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.3.0 (2026-12-22)
+
+- **Campaigns.** Many addresses that share one HTTP fingerprint and collect one part of a site page by page are now one
+  row, on a new Campaigns page and on top of the overview, with its own page (hours, countries, networks, pages). The
+  overview's lists leave a campaign's requests out, so it no longer hides everything else; the figures still count them.
+- **Campaign defence, off by default.** The new rule `client.campaign` recognises a campaign by how it behaves, also after
+  the collector completes its headers. It adds no points and only marks requests until the defence is switched on. A
+  client that loaded a page like a browser is never taken for part of one.
+- **Page check** (`page_check`, on by default). Every HTML page names a 43-byte picture in a `Link` header. Browsers fetch
+  it, programs usually do not. The Campaigns page counts both, for clients that got in and for blocked ones. No script,
+  no cookie, the page is not changed, no address is written. It needs a trap seed, a site served through the proxy and a
+  Content-Security-Policy that lets the site load its own images.
+- **AI bots by purpose.** 21 bots of nine companies are known by name and purpose: model training, AI search, a page a
+  person asked for. Each site can pass or block each purpose, on the Bots page or with `ai_bots` in the config. Names are
+  checked against the addresses the company publishes, where it does. Nothing changes until you choose; the switch for
+  the crawler `openai` is replaced by these choices, and switching it off earlier still holds.
+- **Reference code on the 403 page.** A blocked browser now gets a short page, in Turkish or English, with a code; other
+  clients get the same text as before plus the code. The new Blocked visitors page finds the code, says why the request
+  was refused, and lets the address through for 30 days with one click. Attack tools and attack attempts from it are
+  still refused. Blocked clients that loaded the page like a browser are listed first, as possible mistakes. `contact`
+  puts an e-mail address or a page on the 403 page.
+- The highest scores of the overview list clients of the last 24 hours first.
+- The daily message names collection campaigns.
+
 ## 0.2.5 (2026-12-22)
 
 - Overview: opening one of the latest detections closes the one that was open, so the page keeps its layout.

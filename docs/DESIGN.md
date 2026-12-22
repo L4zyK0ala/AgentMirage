@@ -31,6 +31,20 @@ the validator rejects nested quantifiers (attacker-controlled input, ReDoS).
   `payloads: refuse` for `strict_rules` (attack payloads), except under its `payload_exempt` paths.
 * `traffic_daily` counts every request per day, site and kind of client, and how many clients reached 1, 10, 100, 1,000
   and 10,000 requests that day. The counts per address stay in memory for the current day.
+* `client.campaign` (`campaigns.py`) marks requests of a collection campaign: within an hour, 20+ addresses with one header
+  fingerprint, at most 3 requests each, 80% of the requests for different pages, 80% in one part of the site. Honest
+  visitors from a search engine look the same, so it also takes one of two signs: 80% of the requests triggered a strong
+  rule, or at most 5% of the clients passed the page check. The second counts only after five clients with the same
+  browser engine have passed the check on that site, so a policy or a browser that blocks the picture cannot turn
+  visitors into a campaign. The rule scores 0 and refuses only with the campaign defence on and never a client that
+  passed the check, so a visitor caught on the first page gets in after a reload.
+* The page check (`pagecheck.py`) is a `Link: <...>; rel=preload; as=image` header on HTML pages and an `<img>` on the 403
+  page. The site's own files would not do: a CDN answers those without asking the proxy. It is easy to fake for someone
+  who reads this; it raises the cost, and it measures mistakes.
+* AI bots are refused by purpose per request, without a block window: one company sends all its bots from the same
+  addresses.
+* `passes` (console, 30 days) lifts the block window, `block_rules` and the bot policy for one address (a /64 for IPv6),
+  not `hostile_rules`, `strict_rules` or a request that scores 100 on its own.
 * A client's category is the most specific one any of its hits carries:
   `ai_framework > ai_agent > attacker > scanner > recon > fake_browser`. `fake_browser` is a script that sends a
   browser's User-Agent and did nothing worse, usually a scraper; `scanner` is a scanning tool or a hunt for `.env`,
@@ -56,8 +70,8 @@ tunnel / CDN / load balancer ──► agentmirage proxy ──┬─► upstrea
   `none`; it is believed only when the connection comes from `client_ip.trusted_proxies`.
   X-Forwarded-For is walked right to left and trusted hops are skipped, so a client cannot
   plant an address. The upstream receives the result in all three headers.
-* **Observe mode** changes no real response except the trap comment before `</body>` and one
-  extra robots.txt group. **Block mode** answers 403 with the agent notice.
+* **Observe mode** changes no real response except the trap comment before `</body>`, the page check's
+  `Link` header and one extra robots.txt group. **Block mode** answers 403 with the agent notice.
 * **Static sites** are served like Cloudflare Workers static assets (`_headers`, trailing-slash
   handling, `404.html`); `_headers` is re-read when it changes.
 * **Separation** (compose files from the wizard): the proxy has no published admin port; the

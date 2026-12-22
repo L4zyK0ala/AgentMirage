@@ -15,8 +15,10 @@ from pathlib import Path
 from typing import Any
 
 from . import local_tz
+from .campaigns import MEMBER, scraping_campaigns
 from .engine import Event, IpState
 from .game import SCRIPT_BELOW
+from .pagecheck import COLS as PAGE_COLS
 
 # agentmirage/schema.sql is the same file as edge/migrations/0001_init.sql (a test keeps them equal).
 SCHEMA = Path(__file__).resolve().parent / "schema.sql"
@@ -94,6 +96,41 @@ CREATE TABLE IF NOT EXISTS tarpit_daily (
   PRIMARY KEY (day, site)
 );
 """
+# pagecheck.py, refusal.py and campaigns.py. Only `refusals` holds addresses, those of refused clients.
+PAGES_SQL = """
+CREATE TABLE IF NOT EXISTS page_daily (
+  day     TEXT NOT NULL,
+  site    TEXT NOT NULL,
+  passed  INTEGER NOT NULL, passed_loaded  INTEGER NOT NULL,   -- clients that opened a page; those that loaded it like a browser
+  refused INTEGER NOT NULL, refused_loaded INTEGER NOT NULL,
+  PRIMARY KEY (day, site)
+);
+CREATE TABLE IF NOT EXISTS refusals (
+  code    TEXT PRIMARY KEY,       -- one per day, site and address
+  site    TEXT NOT NULL,
+  ip      TEXT NOT NULL,
+  first   REAL NOT NULL,
+  last    REAL NOT NULL,
+  n       INTEGER NOT NULL,       -- refused requests
+  reason  TEXT NOT NULL,          -- refusal.REASONS, of the first one
+  hits    TEXT NOT NULL,          -- JSON list of rule ids, of the first one
+  method  TEXT NOT NULL,
+  path    TEXT NOT NULL,          -- without the query string
+  ua      TEXT,
+  country TEXT,
+  hfp     TEXT,
+  loaded  INTEGER NOT NULL        -- 1: the 403 page was loaded like a browser does, so probably a person
+);
+CREATE INDEX IF NOT EXISTS refusals_last ON refusals (last);
+CREATE INDEX IF NOT EXISTS refusals_ip ON refusals (ip);
+CREATE TABLE IF NOT EXISTS campaign_loads (
+  day  TEXT NOT NULL,
+  site TEXT NOT NULL,
+  hfp  TEXT NOT NULL,
+  n    INTEGER NOT NULL,          -- clients counted into a campaign that then loaded the page: probable mistakes
+  PRIMARY KEY (day, site, hfp)
+);
+"""
 DAY_OFFSET = 3 * 3600        # days are counted in UTC+3, like the console's clock
 
 
@@ -112,7 +149,7 @@ def connect(path: str | Path, readonly: bool = False) -> sqlite3.Connection:
         db = sqlite3.connect(path, timeout=5)
         db.execute("PRAGMA journal_mode=WAL")
         db.execute("PRAGMA synchronous=NORMAL")
-        db.executescript(_schema_sql() + IPSTATE_SQL + GAMES_SQL + REFUSED_SQL + TRAFFIC_SQL + TARPIT_SQL)
+        db.executescript(_schema_sql() + IPSTATE_SQL + GAMES_SQL + REFUSED_SQL + TRAFFIC_SQL + TARPIT_SQL + PAGES_SQL)
         cols = {r[1] for r in db.execute("PRAGMA table_info(events)").fetchall()}
         if "ja4h" in cols and "hfp" not in cols:       # 0.2.0-0.2.1 databases: same values, new name
             db.execute("DROP INDEX IF EXISTS events_ja4h")
@@ -265,6 +302,29 @@ class Store:
             [(*k, *v) for k, v in rows.items()])
         self.db.commit()
 
+    def add_pages(self, rows: dict[tuple[str, str], list[int]]) -> None:
+        """Add page-load counts: {(day, site): [one number per pagecheck.COLS]}."""
+        self.db.executemany(
+            f"INSERT INTO page_daily (day, site, {', '.join(PAGE_COLS)}) VALUES (?, ?, ?, ?, ?, ?) "  # noqa: S608
+            f"ON CONFLICT (day, site) DO UPDATE SET {', '.join(f'{c} = {c} + excluded.{c}' for c in PAGE_COLS)}",
+            [(*k, *v) for k, v in rows.items()])
+        self.db.commit()
+
+    def add_refusals(self, rows: list[dict[str, Any]], loaded: set[str]) -> None:
+        """Write refusal records, and mark those whose 403 page was loaded like a browser does."""
+        self.db.executemany(
+            """INSERT INTO refusals (code, site, ip, first, last, n, reason, hits, method, path, ua, country, hfp, loaded)
+               VALUES (:code, :site, :ip, :first, :last, :n, :reason, :hits, :method, :path, :ua, :country, :hfp, 0)
+               ON CONFLICT (code) DO UPDATE SET last = MAX(last, excluded.last), n = n + excluded.n""", rows)
+        self.db.executemany("UPDATE refusals SET loaded = 1 WHERE code = ?", [(c,) for c in loaded])
+        self.db.commit()
+
+    def add_campaign_loads(self, rows: dict[tuple[str, str, str], int]) -> None:
+        self.db.executemany("""INSERT INTO campaign_loads (day, site, hfp, n) VALUES (?, ?, ?, ?)
+                               ON CONFLICT (day, site, hfp) DO UPDATE SET n = n + excluded.n""",
+                            [(*k, v) for k, v in rows.items()])
+        self.db.commit()
+
     # -- the game trap
     def game_save(self, g: dict[str, Any]) -> None:
         """Insert a new game (with ua, family, country) or update the fields a move changes."""
@@ -304,19 +364,30 @@ class Store:
         self.db.execute("DELETE FROM refused_daily WHERE day < ?", (day_of(cut),))
         self.db.execute("DELETE FROM traffic_daily WHERE day < ?", (day_of(cut),))
         self.db.execute("DELETE FROM tarpit_daily WHERE day < ?", (day_of(cut),))
+        self.db.execute("DELETE FROM page_daily WHERE day < ?", (day_of(cut),))
+        self.db.execute("DELETE FROM campaign_loads WHERE day < ?", (day_of(cut),))
+        self.db.execute("DELETE FROM refusals WHERE last < ?", (cut,))
         self.db.execute("DELETE FROM ipstate WHERE last_t < ?", (now - state_days * 86400,))
         self.db.commit()
 
 
-def summary(db: sqlite3.Connection, hours: int) -> dict[str, Any]:
-    since = int(time.time() - hours * 3600)
+def summary(db: sqlite3.Connection, hours: int, skip: list[tuple[str, str]] | None = None) -> dict[str, Any]:
+    """The overview's figures. ``skip``: campaigns, as (site, fingerprint), whose clients and requests are left out of
+    the two lists (never out of the counts), so that one campaign does not hide everything else."""
+    now = time.time()
+    since = int(now - hours * 3600)
+    member = f"FROM events WHERE ts >= ? AND site = ? AND hfp = ? AND {MEMBER}"
+    no_top = "".join(f" AND ip NOT IN (SELECT ip {member})" for _ in skip or ())
+    no_recent = "".join(f" AND NOT (site = ? AND COALESCE(hfp, '') = ? AND {MEMBER})" for _ in skip or ())
+    top_args = [x for site, fp in skip or () for x in (since, site, fp)]
+    recent_args = [x for pair in skip or () for x in pair]
     rank = LEVEL_RANK_SQL.format(c="max_level")
     levels = {r["level"]: r["n"] for r in db.execute(
         "SELECT max_level AS level, COUNT(*) AS n FROM clients WHERE last_seen >= ? GROUP BY max_level", (since,))}
     top = [dict(r) | {"frameworks": json.loads(r["frameworks"] or "[]")} for r in db.execute(
         f"""SELECT ip, sites, points, max_level, category, frameworks, last_ua, country, last_seen
-              FROM clients WHERE last_seen >= ? AND max_level != 'none'
-             ORDER BY {rank} DESC, points DESC LIMIT 50""", (since,))]
+              FROM clients WHERE last_seen >= ? AND max_level != 'none'{no_top}
+             ORDER BY {rank} DESC, last_seen >= ? DESC, points DESC LIMIT 50""", (since, *top_args, int(now - 86400)))]
     rules = [dict(r) for r in db.execute(
         """SELECT value AS rule, COUNT(*) AS n FROM events, json_each(events.scored)
             WHERE ts >= ? GROUP BY value ORDER BY n DESC LIMIT 30""", (since,))]
@@ -324,13 +395,24 @@ def summary(db: sqlite3.Connection, hours: int) -> dict[str, Any]:
         "SELECT site, COUNT(DISTINCT ip) AS clients, COUNT(*) AS events FROM events WHERE ts >= ? GROUP BY site",
         (since,))]
     recent = [dict(r) for r in db.execute(
-        """SELECT ts, site, ip, method, path, status, ua, country, hits, scored, points, level, category
-             FROM events WHERE ts >= ? ORDER BY ts DESC, id DESC LIMIT 100""", (since,))]
+        f"""SELECT ts, site, ip, method, path, status, ua, country, hits, scored, points, level, category
+             FROM events WHERE ts >= ?{no_recent} ORDER BY ts DESC, id DESC LIMIT 100""", (since, *recent_args))]  # noqa: S608
     return {
         "hours": hours,
         "levels": {k: levels.get(k, 0) for k in ("block", "suspect", "watch")},
         "top": top, "rules": rules, "sites": sites, "recent": recent,
     }
+
+
+def blocked_members(db: sqlite3.Connection, campaigns: list[tuple[str, str]], hours: int, now: float | None = None) -> int:
+    """How many clients at the block level belong to one of ``campaigns``, given as (site, fingerprint)."""
+    if not campaigns:
+        return 0
+    since = int((time.time() if now is None else now) - hours * 3600)
+    any_of = " OR ".join("(site = ? AND hfp = ?)" for _ in campaigns)
+    return db.execute(f"""SELECT COUNT(*) AS n FROM clients WHERE last_seen >= ? AND max_level = 'block'
+                           AND ip IN (SELECT ip FROM events WHERE ts >= ? AND ({any_of}) AND {MEMBER})""",  # noqa: S608
+                      (since, since, *(x for c in campaigns for x in c))).fetchone()["n"]
 
 
 def _bucket_seconds(hours: int) -> int:
@@ -419,9 +501,40 @@ def refused(db: sqlite3.Connection, hours: int, now: float | None = None) -> dic
     since = int((time.time() if now is None else now) - hours * 3600)
     r = db.execute("SELECT COUNT(*) AS n, COUNT(DISTINCT ip) AS ips FROM events WHERE ts >= ? AND status = 403",
                    (since,)).fetchone()
-    bots = db.execute("SELECT COUNT(DISTINCT ip) AS n FROM events WHERE ts >= ? AND hits LIKE '%\"bot.declared\"%'",
+    bots = db.execute("SELECT COUNT(DISTINCT ip) AS n FROM events WHERE ts >= ? AND hits LIKE '%\"bot.%'",
                       (since,)).fetchone()
     return {"requests": r["n"] or 0, "ips": r["ips"] or 0, "bots": bots["n"] or 0}
+
+
+def pages(db: sqlite3.Connection, days: int = 14, now: float | None = None) -> list[dict[str, Any]]:
+    """Per site: clients that opened a page and those that loaded it like a browser, passed and refused apart."""
+    since = day_of((time.time() if now is None else now) - (days - 1) * 86400)
+    try:
+        return [dict(r) for r in db.execute(
+            f"""SELECT site, MIN(day) AS since, {', '.join(f'SUM({c}) AS {c}' for c in PAGE_COLS)} FROM page_daily
+                 WHERE day >= ? GROUP BY site ORDER BY site""", (since,))]  # noqa: S608
+    except sqlite3.OperationalError:
+        return []
+
+
+def refusal(db: sqlite3.Connection, code: str) -> dict[str, Any] | None:
+    try:
+        r = db.execute("SELECT * FROM refusals WHERE code = ?", (code,)).fetchone()
+    except sqlite3.OperationalError:
+        return None
+    return dict(r) if r else None
+
+
+def refusals(db: sqlite3.Connection, hours: int, now: float | None = None, limit: int = 100) -> tuple[list[dict[str, Any]], dict[str, int]]:
+    """Refused clients that loaded the 403 page like a browser, newest first, and how many clients were refused in all."""
+    since = (time.time() if now is None else now) - hours * 3600
+    try:
+        rows = [dict(r) for r in db.execute(
+            "SELECT * FROM refusals WHERE last >= ? AND loaded = 1 ORDER BY last DESC LIMIT ?", (since, limit))]
+        t = db.execute("SELECT COUNT(*) AS n, COALESCE(SUM(loaded), 0) AS loaded FROM refusals WHERE last >= ?", (since,)).fetchone()
+    except sqlite3.OperationalError:
+        return [], {"clients": 0, "loaded": 0}
+    return rows, {"clients": t["n"], "loaded": t["loaded"]}
 
 
 TRAP_HITS = ("deception.html_comment_trap", "deception.robots_trap", "deception.decoy_env", "deception.game_opened",
@@ -443,15 +556,17 @@ def _like_escape(text: str) -> str:
 
 
 def events(db: sqlite3.Connection, hours: int, *, site: str = "", level: str = "", ip: str = "", rule: str = "",
-           country: str = "", result: str = "", q: str = "", method: str = "", status: str = "",
+           country: str = "", result: str = "", q: str = "", method: str = "", status: str = "", hfp: str = "",
            limit: int = 100, offset: int = 0, now: float | None = None) -> tuple[list[dict], int]:
     """Scored requests, newest first, filtered; and how many match in total."""
     since = int((time.time() if now is None else now) - hours * 3600)
     where, args = ["ts >= ?"], [since]
-    for col, val in (("site", site), ("level", level), ("ip", ip), ("country", country)):
+    for col, val in (("site", site), ("level", level), ("ip", ip), ("country", country), ("hfp", hfp)):
         if val:
             where.append(f"{col} = ?")
             args.append(val)
+    if hfp:                                      # one campaign's requests
+        where.append(MEMBER)
     if method:
         where.append("method = ?")
         args.append(method.upper())
@@ -647,7 +762,7 @@ def day_stats(db: sqlite3.Connection, day: dt.date) -> dict[str, Any]:
             WHERE ts >= ? AND ts < ? GROUP BY j.value ORDER BY n DESC, fw""", (start, end))]
     rules = [(r["rule"], r["n"]) for r in db.execute(
         """SELECT j.value AS rule, COUNT(*) AS n FROM events e, json_each(e.scored) j
-            WHERE ts >= ? AND ts < ? AND j.value NOT IN ('bot.declared', 'manual.block')
+            WHERE ts >= ? AND ts < ? AND j.value NOT IN ('bot.declared', 'bot.ai_refused', 'manual.block', 'client.campaign')
             GROUP BY j.value ORDER BY n DESC, rule LIMIT 10""", (start, end))]
     suspects = {r["ip"] for r in db.execute(
         "SELECT DISTINCT ip FROM events WHERE ts >= ? AND ts < ? AND level IN ('suspect', 'block')", (start, end))}
@@ -662,7 +777,8 @@ def day_stats(db: sqlite3.Connection, day: dt.date) -> dict[str, Any]:
                       "longest": max(r["seconds"] for r in per)}
     except sqlite3.OperationalError:
         pass
-    return {"attacks": sum(r["n"] for r in attacks), "attack_ips": len({r["ip"] for r in attacks}),
+    return {"campaigns": scraping_campaigns(db, 24, end, until=end),
+            "attacks": sum(r["n"] for r in attacks), "attack_ips": len({r["ip"] for r in attacks}),
             "bots": sum(r["n"] for r in bots), "bot_ips": len({r["ip"] for r in bots}),
             "categories": group("category"), "countries": group("country"),
             "top": sorted(attacks, key=lambda r: -r["n"])[:5], "frameworks": frameworks, "rules": rules,

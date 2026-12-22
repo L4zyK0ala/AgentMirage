@@ -10,7 +10,7 @@ zincirliyor, kendi istismar kodlarını yazıyor ve makine hızında ilerliyorla
 farkındalık projesi hem de pratik bir sensör: bu araçların kapınızı çalıp çalmadığını gösterir
 ve onları durdurmanın bir yolunu verir.
 
-> Durum: 0.2.5, aktif geliştirme. Birkaç küçük sitenin önünde canlıda çalışıyor. Kural kataloğu
+> Durum: 0.3.0, aktif geliştirme. Birkaç küçük sitenin önünde canlıda çalışıyor. Kural kataloğu
 > sık değişecek.
 
 > **Nasıl yapıldı.** Kodun, kuralların ve belgelerin çoğunu, projenin sahibinin yönlendirmesiyle
@@ -32,6 +32,10 @@ ve onları durdurmanın bir yolunu verir.
 **İstemciler, `/24` saldırıları ve ortak parmak izleri.** IP değiştirip aynı HTTP başlık parmak izini kullanan botnet'ler ve koordineli alt ağ saldırıları, riskli istemcilerin üstünde gruplanır.
 
 ![Koordineli alt ağ saldırılarını, ortak parmak izlerini ve en riskli istemcileri gösteren İstemciler sayfası](docs/img/clients.png)
+
+**Veri toplama kampanyaları.** Yüzlerce adresin arkasındaki tek toplayıcı tek satırda; yanında sayfayı tarayıcı gibi yükleyen istemci sayısı.
+
+![İki veri toplama kampanyasını, site başına sayfa ölçümünü ve kampanya savunması anahtarını gösteren Kampanyalar sayfası](docs/img/campaigns.png)
 
 **Oyun tuzağı.** Engellenen araçlar, hedefine ulaşılamayan sahte bir operatör girişine yönlendirilir. Konsol
 şu an kimin oynadığını, ne kadar süredir oynadığını ve hamleleri bir betiğin mi yoksa bir modelin mi
@@ -165,9 +169,9 @@ adreste puan biriktirmez ve adresi toptan engellemez; engelleme modunda kötü i
 ## Botlar
 
 Bir site, User-Agent'ında bot ya da program olduğunu yazan her istemciyi reddedebilir (ayarda sitenin altında
-`bots: block`): "…bot/2.1", "python-requests", "curl/8", boş User-Agent. Arama ve yapay zekâ
-botları yalnızca kendi şirketlerinin adreslerinden geçer. Google, Bing, Apple, DuckDuckGo ve
-OpenAI adreslerini yayımlıyor, Yandex ters DNS ile doğrulanıyor. Bu listeyi yönetim konteyneri
+`bots: block`): "…bot/2.1", "python-requests", "curl/8", boş User-Agent. Arama botları
+yalnızca kendi şirketlerinin adreslerinden geçer. Google, Bing, Apple ve DuckDuckGo
+adreslerini yayımlıyor, Yandex ters DNS ile doğrulanıyor. Bu listeyi yönetim konteyneri
 tutar (veritabanının yanında `crawlers.json`), proxy'nin internete çıkması gerekmez. Bağlantı
 önizlemeleri (Telegram, WhatsApp, Slack, …) yalnızca User-Agent ile geçer. Doğrulanmış bir
 bot hiçbir sitede puanlanmaz. User-Agent'ını başka bir adresten kullanan ise sıradan bir
@@ -175,6 +179,22 @@ bot sayılır. Liste: `agentmirage/rules/bots.yaml`. Reddedilen botun adresi
 yalnızca o sitede 24 saat kapanır. `.env`, `.git` ya da yönetim paneli isteği de User-Agent ne olursa
 olsun orada ilk istekte reddedilir. Site gerçekten WordPress ya da benzeri bir panel çalıştırıyorsa o
 sitede `probe.admin_panels` kuralını kapatın.
+
+**Yapay zekâ şirketlerinin botları**, sayfayı ne için topladıklarına göre ayrılır (şirketlerin kendi beyanıyla):
+model eğitimi, YZ araması ya da bir kullanıcının istediği sayfa. Her site her amacı ayrı ayrı geçirebilir ya da
+engelleyebilir; Botlar sayfasından ya da yapılandırmadan. Seçim yapılmazsa bot politikasına uyarlar (OpenAI'ın
+botları OpenAI'ın adreslerinden geçer).
+
+```yaml
+sites:
+  example.org:
+    bots: block
+    ai_bots: {training: refuse, search: pass, user: pass}
+```
+
+Bu şirketlerin çoğu botlarının adreslerini yayımlar; adı başka bir adresten kullanan reddedilir. Meta ve Keenable
+yayımlamaz, botları yalnız adıyla geçirilebilir ve davranışları puanlanmaya devam eder. Engellenen YZ botu
+`robots.txt` dosyasını yine okuyabilir.
 
 Bir API'nin gerçek istemcileri de programdır, orada `bots: hostile` kullanın. curl, Python ve boş
 User-Agent geçer; saldırı araçları (sqlmap, Nuclei, ffuf, ...), doğrulanmış bir botu taklit edenler ve `.env`,
@@ -184,6 +204,22 @@ görünen bot tanınmaz. Bu yüzden Botlar sayfası, adres saklamadan, bütün i
 sayar; birinin veriyi kopyalayıp kopyalamadığı oradan görülür.
 
 Tek bir istemciyi denemek için: `agentmirage crawlers --check "<User-Agent>" <IP>`.
+
+## Yanlış engellemeler ve veri toplama kampanyaları
+
+**Engellenen ziyaretçi bir başvuru kodu görür.** Sitenin altına `contact:` yazarsanız kodun yanında e-posta adresiniz ya
+da bir sayfa da görünür. Kodu konsolun Engellenen ziyaretçiler sayfasına yazın; neyin neden reddedildiğini görür, adrese
+tek tıkla izin verirsiniz.
+
+**Sayfa ölçümü**, gerçek tarayıcıyı onu taklit eden programdan ayırır. Her HTML sayfası bir `Link` başlığında küçük bir
+görselin adını verir; tarayıcı onu indirir, betik genellikle indirmez. Konsol kaç istemcinin indirdiğini gösterir ve
+engellendiği hâlde indirenleri olası yanlış diye listeler. Content-Security-Policy sitenin kendi görsellerine izin
+vermelidir (`img-src 'self'`). Bir betiğin yönettiği gerçek tarayıcı bu ölçümü geçer. Kapatmak için: `page_check: false`.
+
+**Veri toplama kampanyası**, yüzlerce adresin arkasındaki tek toplayıcıdır; her adres bir iki sayfa ister. Adresleri
+engellemek pek işe yaramaz, çünkü çoğu bir daha gelmez. Kampanyalar sayfası bunu tek satırda gösterir. Kampanya savunması
+açılırsa (varsayılanı kapalı) engelleme modu bu istekleri davranışlarından tanıyıp reddeder; bir sayfayı tarayıcı gibi
+yüklemiş ziyaretçi bu yüzden hiç reddedilmez. Önce birkaç gün "yalnız işaretle"de bırakıp olası yanlışlara bakın.
 
 ## Konsol
 

@@ -18,6 +18,7 @@ import asyncio
 import json
 import os
 import random
+import re
 import shutil
 import subprocess
 import sys
@@ -45,6 +46,7 @@ BROWSERS = [
 ]
 HUMAN_COUNTRIES = ["TR"] * 6 + ["DE"] * 3 + ["US"] * 3 + ["GB", "NL", "FR", "AZ", "SE", "PL", "CA"]
 GOOGLEBOT = "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)"
+COLLECTOR = BROWSERS[0].replace("142.0", "131.0")
 SHARED_CF = "2a06:98c0:3600::103"     # Cloudflare's egress for other customers' Workers (catalog: shared_addresses)
 
 CONFIG = """\
@@ -108,7 +110,8 @@ class Sim:
         h = {"Host": host, "CF-Connecting-IP": ip, "CF-IPCountry": cc, "User-Agent": ua,
              "Accept": "text/html,application/json;q=0.9,*/*;q=0.8", **(headers or {})}
         r = await self.c.request(method, path, headers=h, data=data, allow_redirects=False)
-        return r.status, await r.text()
+        self.picture = re.search(r"<(/assets/px-[0-9a-f]+)>", r.headers.get("Link", ""))
+        return r.status, await r.text(errors="replace")
 
     # ------------------------------------------------------------ actors
     async def human(self) -> None:
@@ -119,6 +122,8 @@ class Sim:
         for p in self.rng.sample(pages, self.rng.randint(1, min(3, len(pages)))):
             await self.hit(host, p, ip, ua, cc, dt=self.rng.uniform(15, 90),
                            headers={"Accept-Language": "en-US,en;q=0.9", "Sec-Fetch-Mode": "navigate"})
+            if self.picture:               # what a browser fetches next
+                await self.hit(host, self.picture.group(1), ip, ua, cc, dt=0.3, headers={"Accept-Language": "en-US,en;q=0.9"})
 
     async def googlebot(self) -> None:
         ip = f"66.249.66.{self.rng.randrange(1, 200)}"
@@ -133,6 +138,28 @@ class Sim:
                               "Mozilla/5.0 (compatible; Bytespider; spider-feedback@bytedance.com)"])
         for p in ("/", "/products/lamp", "/about"):
             await self.hit("shop.example", p, ip, ua, cc, dt=3)
+
+    async def ai_bots(self) -> None:
+        for ip, ua in (("192.0.2.10", "GPTBot/1.3"), ("192.0.2.40", "ClaudeBot/1.0"), ("192.0.2.41", "Claude-User/1.0"),
+                       ("198.51.100.9", "Reflectionbot/1.0"), ("203.0.113.9", "KeenableBot/1.0"), ("203.0.113.12", "CCBot/2.0")):
+            for p in self.rng.sample(("/", "/products/lamp", "/products/desk", "/about"), self.rng.randint(1, 4)):
+                await self.hit("shop.example", p, ip, f"Mozilla/5.0 (compatible; {ua})", "US", dt=4)
+
+    async def collector(self, i: int, polite: bool) -> None:
+        """One request of a collection campaign: a new address and a new page every time. ``polite``: it has fixed the
+        missing header, so only the way it behaves gives it away."""
+        net = self.rng.choice(("192.0.2", "198.51.100", "203.0.113"))
+        await self.hit("shop.example", f"/products/{'np'[polite]}-{i}", f"{net}.{self.rng.randrange(2, 254)}",
+                       BROWSERS[0] if polite else COLLECTOR, self.rng.choice(["US"] * 6 + ["NL", "SG"]),
+                       headers={"Accept-Language": "en-US", "DNT": "1"} if polite else None, dt=2)
+        if i % 20 == 0:
+            self.sensor.find_campaigns()
+
+    async def mistaken(self) -> None:
+        """A person behind a privacy extension that drops Accept-Language: refused, and the 403 page is loaded."""
+        ip, ua = "2001:db8:77:1::5", BROWSERS[0]
+        await self.hit("shop.example", "/products/lamp", ip, ua, "DE", headers={"DNT": "1", "Referer": "https://search.example/"})
+        await self.hit("shop.example", proxy.pagecheck.path_for(SEED, "shop.example") or "/", ip, ua, "DE", dt=0.4)
 
     async def wp_prober(self, ip: str, cc: str) -> None:
         await self.hit("shop.example", "/xmlrpc.php", ip, "Mozilla/5.0", cc, method="POST", data="<methodCall/>")
@@ -228,7 +255,9 @@ async def simulate(out: Path) -> None:
     await up.start_server()
     (out / "agentmirage.yaml").write_text(CONFIG.format(upstream=f"http://127.0.0.1:{up.port}", docs=work / "docs"))
     db = out / "agentmirage.sqlite3"
-    (out / "crawlers.json").write_text(json.dumps({"ranges": {"google": ["66.249.64.0/19"]}, "rdns": {}}))
+    (out / "crawlers.json").write_text(json.dumps({"ranges": {
+        "google": ["66.249.64.0/19"], "GPTBot": ["192.0.2.10/32"], "ClaudeBot": ["192.0.2.40/31"],
+        "Claude-User": ["192.0.2.40/31"], "Reflectionbot": ["198.51.100.9/32"], "CCBot": ["203.0.113.12/32"]}, "rdns": {}}))
     st = settings.Settings.load(out / settings.FILE_NAME)
     st.game = True
     st.tarpit = True
@@ -256,6 +285,7 @@ async def simulate(out: Path) -> None:
                        for _ in range(rng.randint(2, 4))]
             events += [(base + h, sim.shared_worker) for h in (1.6, 3.1, 4.7, 6.2, 7.8, 9.4, 11, 12.5, 14.1, 15.7, 17.2, 18.8, 20.3, 21.9)]
             events += [(base + rng.uniform(0, 24), sim.googlebot) for _ in range(3)]
+            events += [(base + rng.uniform(0, 24), sim.ai_bots) for _ in range(2)]
             events += [(base + rng.uniform(0, 24), lambda: sim.sqlmap(v4(rng), rng.choice(["RU", "CN", "IR", "US"])))]
             events += [(base + rng.uniform(0, 24), lambda: sim.nuclei(v4(rng), rng.choice(["DE", "US", "FR", "IN"])))]
         events += [
@@ -274,6 +304,9 @@ async def simulate(out: Path) -> None:
             (163.0, lambda: sim.headless_spray("192.0.2.99", "VN")),
             (165.2, lambda: sim.cyberstrike("203.0.113.201", "HK")),
             # Rotating-IP /24 scraper sharing one header fingerprint (showcases the campaign & fingerprint panels on /clients)
+            (167.1, sim.mistaken),
+            *[(158.0 + i * 0.025, lambda i=i: sim.collector(i, False)) for i in range(320)],
+            *[(164.0 + i * 0.012, lambda i=i: sim.collector(i, True)) for i in range(260)],
             *[(166.0 + i * 0.02, (lambda ip=f"198.51.100.{210 + i}": sim.hit(
                 "shop.example", f"/products/item-{i}", ip,
                 "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
@@ -316,6 +349,7 @@ SHOTS = [   # file, path, window height
     ("overview", "/?hours=168", 1300),
     ("events", "/events?hours=168", 1000),
     ("clients", "/clients?hours=168", 1100),
+    ("campaigns", "/campaigns?hours=168", 780),
     ("client", None, 900),
     ("settings", "/settings", 1280),
     ("kb", "/kb", 1130),

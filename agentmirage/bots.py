@@ -15,6 +15,9 @@ The policy is ``rules/bots.yaml``:
 * ``bots: hostile`` is for APIs, whose real clients are programs too. curl, Python and an empty user agent pass; a
   client that copies a crawler's user agent, an attack tool and a probe (``hostile_rules`` in the catalog) do not.
   ``block`` refuses those too, on top of every declared bot.
+* AI companies' bots (``ai_bots`` in the policy file) can be let in or refused by purpose: training, search, or a page
+  a person asked for. ``ai_verdict`` decides; without a choice for the site they follow the rules above. A refusal by
+  purpose holds for that one request only, because one operator sends all its bots from the same addresses.
 """
 
 from __future__ import annotations
@@ -48,6 +51,14 @@ RULE: dict[str, Any] = {
     "id": RULE_ID, "scope": "site", "category": CATEGORY, "score": 100, "confidence": "high", "sources": ["AD"],
     "note": "The user agent says it is automated and it is not a verified crawler or a link preview.",
 }
+PURPOSES = ("training", "search", "user")
+AI_CHOICES = ("default", "pass", "refuse")
+AI_RULE_ID = "bot.ai_refused"
+AI_RULE: dict[str, Any] = {
+    "id": AI_RULE_ID, "scope": "site", "category": CATEGORY, "score": 0, "confidence": "high", "sources": ["AD"],
+    "note": "An AI company's bot whose purpose (training, search or user request) this site refuses. Adds no points and "
+            "does not lock the address.",
+}
 RANGES_EVERY = 20 * 3600             # refresh the published ranges this often
 RDNS_VALID = 7 * 86400               # a confirmed address stays good this long
 RDNS_RETRY = 86400                   # a failed one is not looked up again before this
@@ -61,6 +72,11 @@ class Crawler:
     user_agent: re.Pattern[str]
     ranges: tuple[str, ...] = ()
     rdns: tuple[str, ...] = ()
+    purpose: str = ""             # AI bots only: one of PURPOSES
+    operator: str = ""
+    passes: bool = False          # passes when verified, without a choice for the site
+    was: str = ""                 # the crawler entry it belonged to before 0.3 (settings and crawlers.json)
+    about: str = ""
 
 
 @dataclass(frozen=True)
@@ -68,6 +84,7 @@ class Policy:
     crawlers: tuple[Crawler, ...]
     previews: re.Pattern[str]
     declared: re.Pattern[str]
+    ai: tuple[Crawler, ...] = ()
 
     @staticmethod
     def load(path: Path = POLICY_PATH) -> "Policy":
@@ -86,10 +103,18 @@ class Policy:
                 raise CatalogError(f"crawler {name!r}: a name and ranges or rdns are required")
             crawlers.append(Crawler(name, rx(c.get("user_agent"), f"crawler {name}"),
                                     tuple(c.get("ranges") or ()), tuple(s.lower().strip(".") for s in c.get("rdns") or ())))
-        return Policy(tuple(crawlers), rx(raw.get("previews"), "previews"), rx(raw.get("declared"), "declared"))
+        ai = []
+        for c in raw.get("ai_bots") or []:
+            name = c.get("name") or ""
+            if not name or c.get("purpose") not in PURPOSES or c.get("default", "pass") != "pass":
+                raise CatalogError(f"ai bot {name!r}: a name and a purpose ({', '.join(PURPOSES)}) are required")
+            ai.append(Crawler(name, rx(c.get("user_agent"), f"ai bot {name}"), tuple(c.get("ranges") or ()),
+                              purpose=c["purpose"], operator=c.get("operator") or name, passes="default" in c,
+                              was=c.get("was") or "", about=c.get("about") or ""))
+        return Policy(tuple(crawlers), rx(raw.get("previews"), "previews"), rx(raw.get("declared"), "declared"), tuple(ai))
 
     def claimed(self, ua: str) -> Crawler | None:
-        return next((c for c in self.crawlers if c.user_agent.search(ua)), None)
+        return next((c for c in (*self.crawlers, *self.ai) if c.user_agent.search(ua)), None)
 
 
 class Verified:
@@ -124,6 +149,14 @@ class Verified:
                      for name, nets in (data.get("ranges") or {}).items()}
         self.ips = {ip: v["crawler"] for ip, v in (data.get("rdns") or {}).items() if v.get("until", 0) > now}
 
+    def listed(self, c: Crawler) -> bool:
+        """The bot's published addresses are known (its operator publishes them and they have been fetched)."""
+        return bool(c.ranges) and bool(self.nets.get(c.name) or (c.was and self.nets.get(c.was)))
+
+    def confirms(self, c: Crawler, ip: str) -> bool:
+        """``ok``, also with a list fetched before the entry was split up."""
+        return self.ok(c.name, ip) or bool(c.was and c.name not in self.nets and self.ok(c.was, ip))
+
     def ok(self, name: str, ip: str) -> bool:
         if self.ips.get(ip) == name:
             return True
@@ -135,9 +168,15 @@ class Verified:
 
 
 def classify(ua: str, ip: str, policy: Policy, verified: Verified) -> tuple[str | None, str | None]:
-    """("crawler", name) for a verified crawler, ("preview", None) for a link preview, ("bot", name or None) for
-    any other declared bot (name: the crawler it claims to be), (None, None) for everything else."""
+    """("crawler", name) for a verified crawler, ("ai", name) for a verified AI bot, ("ai-claimed", name) for one whose
+    name cannot be checked, ("preview", None) for a link preview, ("bot", name or None) for any other declared bot
+    (name: the crawler or AI bot it falsely claims to be), (None, None) for everything else."""
     crawler = policy.claimed(ua)
+    if crawler is not None and crawler.purpose:
+        verified.reload()
+        if verified.confirms(crawler, ip):
+            return "ai", crawler.name
+        return ("bot" if verified.listed(crawler) else "ai-claimed"), crawler.name
     if crawler is not None:
         verified.reload()
         return ("crawler", crawler.name) if verified.ok(crawler.name, ip) else ("bot", crawler.name)
@@ -146,6 +185,21 @@ def classify(ua: str, ip: str, policy: Policy, verified: Verified) -> tuple[str 
     if not ua.strip() or policy.declared.search(ua):
         return "bot", None
     return None, None
+
+
+def ai_verdict(bot: Crawler, kind: str | None, choices: dict[str, str], off: set[str]) -> str | None:
+    """What a site does with a client that carries an AI bot's name: "pass", "refuse", or None for its bot policy.
+
+    ``kind`` is what :func:`classify` said. A refusal covers every client with the name; a permission does not cover
+    one that uses the name from an address its operator does not list."""
+    choice = choices.get(bot.purpose)
+    if choice == "refuse":
+        return "refuse"
+    if kind == "bot":
+        return None
+    if choice == "pass" or (kind == "ai" and bot.passes and bot.was not in off):
+        return "pass"
+    return None
 
 
 # ---------------------------------------------------------------------------- admin side: keeping the list
@@ -218,14 +272,15 @@ def refresh(path: Path, policy: Policy, db_path: str | None = None, *, now: floa
         data = {}
     ranges: dict[str, list[str]] = data.get("ranges") or {}
     checked: dict[str, float] = data.get("ranges_checked") or {}
-    for c in policy.crawlers:
+    bodies: dict[str, bytes] = {}         # Anthropic lists all its bots in one file
+    for c in (*policy.crawlers, *policy.ai):
         last = checked.get(c.name)
         if not c.ranges or (not force and last is not None and now - last < RANGES_EVERY):
             continue
         nets: list[str] = []
         try:
             for url in c.ranges:
-                body = fetch(url)
+                body = bodies[url] = bodies.get(url) or fetch(url)
                 if len(body) > MAX_RANGE_FILE:
                     raise ValueError("range file too large")
                 nets += prefixes(body)
@@ -240,7 +295,7 @@ def refresh(path: Path, policy: Policy, db_path: str | None = None, *, now: floa
                                             if v.get("until", 0) > now}
     failed: dict[str, float] = {ip: t for ip, t in (data.get("rdns_failed") or {}).items() if t > now}
     if db_path:
-        by_name = {c.name: c for c in policy.crawlers}
+        by_name = {c.name: c for c in (*policy.crawlers, *policy.ai)}
         todo = [(ip, n) for ip, n in candidates(db_path, policy, now - 86400)
                 if ip not in confirmed and ip not in failed][:RDNS_PER_RUN]
         for ip, name in todo:
