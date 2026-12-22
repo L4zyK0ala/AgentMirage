@@ -506,7 +506,16 @@ class LogSearchAndSyslogSettings(Console):
         self.assertGreaterEqual(len(guides), 9)
         for href in guides:
             page = await (await self.get(href)).text()
-            self.assertIn('<ol class="steps-l">', page, href)
+            self.assertIn('<ol class="steps-l">' if href != "/kb?guide=install" else '<div class="ways">', page, href)
+        # the installation chapter: every page is linked, has a drawing or the stages, and no text left untranslated
+        from agentmirage import kb_install
+        for lg in ("en", "tr"):
+            with mock.patch("agentmirage.i18n._lang", lg):
+                for page_id, title in kb_install.nav():
+                    self.assertIn(f'href="/kb?guide={page_id}"', kb)
+                    page = await (await self.get(f"/kb?guide={page_id}")).text()
+                    self.assertIn(f"aria-current=page>{title}</a>", page)
+                    self.assertTrue('class="flow wide"' in page or '<ol class="road">' in page, page_id)
         forti = await (await self.get("/kb?guide=fortigate")).text()
         self.assertIn(f"http://{HOST}/feed/blocked-v4.txt?token=YOUR_TOKEN", forti)
         self.assertNotIn("<script", await (await self.get("/kb?guide=%3Cscript%3E")).text())

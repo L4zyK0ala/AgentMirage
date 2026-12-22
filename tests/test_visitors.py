@@ -1,13 +1,15 @@
 """Who is refused and whether that is right: page loads, reference codes, campaigns, AI bots by purpose."""
 
 import json
+import random
 import sqlite3
 import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from agentmirage import bots, campaigns, pagecheck, proxy, refusal, settings, store
+from agentmirage import bots, campaigns, pace, pagecheck, proxy, refusal, settings, store
 from tests.test_proxy import LANG, SEED, ProxyTests
 
 CHROME = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36"
@@ -218,6 +220,118 @@ class Campaigns(Base):
         self.assertEqual({r["ip"] for r in s["top"]}, {"203.0.113.77", "203.0.113.78"})
         self.assertGreaterEqual(store.blocked_members(db, pair, 24), 1)
         self.assertEqual(len(store.day_stats(db, store.dt.date.fromisoformat(store.day_of(time.time())))["campaigns"]), 1)
+
+
+LINUX = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36"
+
+
+def collector(rng, n=120, calls=5, every=(11, 16), ua="linux"):
+    """(time, address, signature) of a pool of addresses that share one clock."""
+    out = []
+    for i in range(n):
+        t = i * 20.0
+        for _ in range(calls):
+            out.append((t, f"c{i}", ua))
+            t += rng.uniform(*every)
+    return out
+
+
+def visitors(rng, n=60, ua="win"):
+    """People: most ask once, the others again whenever they are ready."""
+    out = []
+    for i in range(n):
+        t = rng.uniform(0, 1500)
+        for _ in range(rng.choice((1, 1, 2, 3))):
+            out.append((t, f"p{i}", ua))
+            t += rng.lognormvariate(4.2, 0.9)
+    return out
+
+
+class SamePace(Base):
+    def run_calls(self, calls, path="/api/offer"):
+        tr, look, caught = pace.PaceTracker(), 0.0, {}
+        for t, ip, ua in sorted(calls):
+            if t >= look:
+                tr.evaluate(t)
+                look = t + 30
+            if tr.record("s", path, ua, ip, ua, t):
+                caught[ip] = caught.get(ip, 0) + 1
+        tr.evaluate(max(c[0] for c in calls))
+        return tr, caught
+
+    def test_a_pool_with_one_clock_is_found_and_people_are_not(self):
+        rng = random.Random(4)
+        tr, caught = self.run_calls(collector(rng) + visitors(rng))
+        (key, found), = tr.active.items()
+        self.assertEqual(key, ("s", "/api/offer", "linux"))
+        self.assertTrue(11 <= found.pace <= 16 and found.others > 2 * found.pace, found)
+        self.assertGreater(sum(caught.values()), 60)
+        self.assertEqual({ip[0] for ip in caught}, {"c"})
+
+    def test_a_person_with_the_collectors_browser_is_left_alone(self):
+        rng = random.Random(5)
+        calls = collector(rng) + visitors(rng)
+        end = max(t for t, _, _ in calls)
+        _, caught = self.run_calls(calls + [(end - 300, "p-linux", "linux"), (end - 200, "p-linux", "linux")])
+        self.assertNotIn("p-linux", caught)
+
+    def test_no_conclusion(self):
+        rng = random.Random(6)
+        polling = collector(rng, every=(15, 15.2)) + collector(rng, every=(15, 15.2), ua="win")      # the page asks by itself
+        for name, calls in {"everybody polls": polling, "nobody to compare with": collector(rng), "too few": collector(rng, n=12) + visitors(rng),
+                            "people only": visitors(rng, 200) + visitors(rng, 60, "linux"),
+                            "one page asks twice": [(t + d, ip, ua) for t, ip, ua in visitors(rng, 60, "linux") for d in (0, 0.4)] + visitors(rng)}.items():
+            self.assertEqual(self.run_calls(calls)[0].active, {}, name)
+
+    def test_endpoint_and_bounds(self):
+        self.assertEqual(pace.endpoint("/api/offers/1234/3f2504e0-4f89-11d3-9a0c-0305e82c3301/x"), "/api/offers/*/*/x")
+        tr = pace.PaceTracker(max_groups=10, max_clients=10)
+        for i in range(100):
+            tr.record("s", f"/p{i}", "x", "ip", "ua", i)
+            tr.record("s", "/p", "x", f"ip{i}", "ua", i)
+        self.assertLessEqual(len(tr.groups), 10)
+        self.assertLessEqual(max(len(g.last) for g in tr.groups.values()), 10)
+        tr.evaluate(1e6)
+        self.assertEqual(tr.groups, {})
+
+    async def test_through_the_proxy(self):
+        rng = random.Random(7)
+        calls = sorted(collector(rng, n=90, calls=4) + visitors(rng))
+        base, last = time.time() - 4000, 0.0
+        address = {ip: f"198.51.100.{i}" for i, ip in enumerate(sorted({c[1] for c in calls}))}
+
+        async def play(ua_of, at, ip, method="POST"):
+            with mock.patch.object(proxy.time, "time", return_value=base + at):
+                if at - last_look[0] > 30:
+                    self.sensor.find_campaigns()
+                    last_look[0] = at
+                r = await self.client.request(method, "/api/offer", headers={"Host": "cat.test", "CF-Connecting-IP": address[ip], "User-Agent": ua_of,
+                                                                             "Accept": "application/json", **LANG})
+                return r.status
+        last_look = [last]
+        first = [await play(LINUX if ua == "linux" else CHROME, at, ip) for at, ip, ua in calls]
+        self.assertNotIn(403, first)                                                          # defence off: marked only
+        self.assertEqual(len(self.sensor.paces.active), 1)
+        self.change(campaign_defence=True)
+        late = max(at for at, _, _ in calls) + 40
+        address |= {"new": "192.0.2.200", "person": "192.0.2.201"}
+        got = [await play(LINUX, late + d, "new") for d in (0, 13, 60)]
+        self.assertEqual(got, [200, 403, 403])                                                # its first call passes
+        self.assertEqual([await play(LINUX, late + d, "person") for d in (0, 90, 91)], [200, 200, 200])
+        self.assertEqual([await play(CHROME, late + d, "person") for d in (0, 13, 26)], [200, 200, 200])
+        self.assertEqual(await play(LINUX, late + 14, "new", "OPTIONS"), 200)                 # the browser's own preflight question
+        row, = self.rows("SELECT * FROM pace_daily")
+        self.assertEqual((row["site"], row["endpoint"], row["ips"], row["refused"]), ("cat", "/api/offer", 92, 2))
+        self.assertGreater(row["marked"], row["refused"])
+        db = store.connect(self.db, readonly=True)
+        self.addCleanup(db.close)
+        c, = store.paces(db, 24)
+        self.assertEqual((c["ips"], c["requests"], c["refused"]), (row["ips"], row["calls"], 2))
+
+    async def test_rule_off_for_the_site(self):
+        self.change(sites={"cat": {"disable": ["client.same_pace"]}})
+        await self.get("/api/offer")
+        self.assertEqual(self.sensor.paces.groups, {})
 
 
 GPT, CLAUDE, KEEN = ("Mozilla/5.0 (compatible; GPTBot/1.3)", "Mozilla/5.0 (compatible; ClaudeBot/1.0)", "Mozilla/5.0 (compatible; KeenableBot/1.0)")

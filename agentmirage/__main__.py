@@ -33,7 +33,7 @@ def main(argv: list[str] | None = None) -> int:
 
     rp = sub.add_parser("replay", help="score existing access logs offline")
     rp.add_argument("logs", nargs="+", type=Path)
-    rp.add_argument("--format", choices=["auto", "combined", "json"], default="auto")
+    rp.add_argument("--format", choices=["auto", "combined", "json", "csv"], default="auto")
     rp.add_argument("--ip-from", choices=["remote_addr", "x_forwarded_for", "x_real_ip"], default="remote_addr")
     rp.add_argument("--trusted", default="", help="comma-separated proxy CIDRs to skip in X-Forwarded-For")
     rp.add_argument("--disable", default="", help="comma-separated rule ids to skip")

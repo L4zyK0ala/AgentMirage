@@ -10,7 +10,7 @@ zincirliyor, kendi istismar kodlarını yazıyor ve makine hızında ilerliyorla
 farkındalık projesi hem de pratik bir sensör: bu araçların kapınızı çalıp çalmadığını gösterir
 ve onları durdurmanın bir yolunu verir.
 
-> Durum: 0.3.0, aktif geliştirme. Birkaç küçük sitenin önünde canlıda çalışıyor. Kural kataloğu
+> Durum: 0.4.0, aktif geliştirme. Birkaç küçük sitenin önünde canlıda çalışıyor. Kural kataloğu
 > sık değişecek.
 
 > **Nasıl yapıldı.** Kodun, kuralların ve belgelerin çoğunu, projenin sahibinin yönlendirmesiyle
@@ -48,6 +48,8 @@ seçtiğini gösterir.
 ![Syslog dışa aktarımı, engel bildirimi webhook'u, API tuzağı ve MirageNet ayarlarını gösteren Ayarlar ve SIEM sayfası](docs/img/settings.png)
 
 **Bilgi bankası (`/kb`).** FortiGate, Palo Alto, pfSense/OPNsense, Cloudflare, AWS WAF, HAProxy, nginx/K8s/Envoy, `nftables` ve Wazuh için ayrı ayrı rehberler: adımlar, girilecek değerler ve konsolunuzun adresiyle hazır komutlar.
+
+![Kurulum bölümü: AgentMirage'ı kurmanın dört yolu, her birinin çizimi ve neyi yapabildiği](docs/img/install.png)
 
 ![Bilgi bankası: AgentMirage'ın WAF'ın yanındaki yeri, dört bağlantı yolu ve rehber listesi](docs/img/kb.png)
 
@@ -89,6 +91,7 @@ Hiçbir şeyin önüne kurulum yapılmaz. Aynı motor erişim loglarınızın ü
 pipx install agentmirage                                    # ya da: pip install agentmirage
 agentmirage replay /var/log/nginx/access.log*                # combined ya da JSON satırları, .gz olur
 agentmirage replay --ip-from x_forwarded_for --trusted 10.0.0.0/8 lb-access.log   # yük dengeleyici arkasında
+agentmirage replay kibana-export.csv                         # Kibana Discover'ın CSV dışa aktarımı
 ```
 
 İzlenecek, şüpheli sayılacak ya da engellenecek istemcileri, görülen YZ çerçevesi
@@ -220,6 +223,11 @@ vermelidir (`img-src 'self'`). Bir betiğin yönettiği gerçek tarayıcı bu ö
 engellemek pek işe yaramaz, çünkü çoğu bir daha gelmez. Kampanyalar sayfası bunu tek satırda gösterir. Kampanya savunması
 açılırsa (varsayılanı kapalı) engelleme modu bu istekleri davranışlarından tanıyıp reddeder; bir sayfayı tarayıcı gibi
 yüklemiş ziyaretçi bu yüzden hiç reddedilmez. Önce birkaç gün "yalnız işaretle"de bırakıp olası yanlışlara bakın.
+
+**Aynı tempoda sorgulayan toplayıcı**, sitenizin tek bir adresini (genellikle bir API) yüzlerce ev bağlantısı üzerinden
+ve gerçek bir tarayıcıyla sorgular. Başlıklar ve IP'ler bir şey ele vermez, ama her adres hep aynı saniye aralığıyla
+yeniden sorar. AgentMirage bunu oranın diğer ziyaretçileriyle karşılaştırır (`client.same_pace` kuralı) ve kampanya savunması
+açıksa böyle bir adresi ikinci sorgusundan itibaren reddeder. `agentmirage replay` bunları eski loglarda da bulur.
 
 ## Konsol
 

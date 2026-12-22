@@ -428,14 +428,15 @@ def _more(href: str, label: str = "") -> str:
 
 
 def overview(ctx: Ctx, s: dict[str, Any], soc: dict[str, Any], countries: list[dict[str, Any]],
-             ref: dict[str, int], manual: int, camps: list[dict[str, Any]] | None = None) -> str:
+             ref: dict[str, int], manual: int, camps: list[dict[str, Any]] | None = None,
+             paces: list[dict[str, Any]] | None = None) -> str:
     from .campaign_page import strip      # it needs this module's shell
     apart = t("without campaigns", "kampanyalar hariç") if camps else ""
     rng = dict(ranges()).get(ctx.hours, f"{ctx.hours} h")
     rules = [(r["rule"], r["n"]) for r in s["rules"][:10]]
     cats = [(cat_label(c["category"]), c["n"]) for c in soc["categories"]]
     hours = urlencode({"hours": ctx.hours})
-    body = f"""{_posture(s, soc)}{strip(ctx, camps or [])}
+    body = f"""{_posture(s, soc)}{strip(ctx, camps or [], paces or [])}
 {kpis(ctx, s, soc, ref, manual)}
 <div class="grid">
   {_panel(t("Where clients come from", "İstemciler nereden geliyor"), world_map(countries), "c8", rng)}

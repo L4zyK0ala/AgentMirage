@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.4.0 (2026-12-22)
+
+- **Collectors that keep one pace.** The new rule `client.same_pace` finds a collector that queries one endpoint, usually an API,
+  from many home connections with a real browser. Its headers and addresses look right; the time between two calls does
+  not: the same few seconds from every address, while the endpoint's other visitors ask once or whenever they are ready.
+  A page that polls by itself is not mistaken for one, because then every visitor keeps the pace. The rule adds no points; the
+  campaign defence (off by default) refuses such an address from its second call on. New panel on the Campaigns page.
+- `agentmirage replay` finds the same in old logs and reads CSV files, such as an export of Kibana Discover.
+- **Installation chapter in the Knowledge Base:** the four ways to install AgentMirage with a drawing each, what each can do, what
+  happens when AgentMirage stops, and the steps from a first look at old logs to blocking.
+- The nginx lines of the setup wizard now let requests pass when AgentMirage does not answer; before, nginx answered 500.
+
 ## 0.3.0 (2026-12-22)
 
 - **Campaigns.** Many addresses that share one HTTP fingerprint and collect one part of a site page by page are now one
@@ -8,7 +20,7 @@
 - **Campaign defence, off by default.** The new rule `client.campaign` recognises a campaign by how it behaves, also after
   the collector completes its headers. It adds no points and only marks requests until the defence is switched on. A
   client that loaded a page like a browser is never taken for part of one.
-- **Page check** (`page_check`, on by default). Every HTML page names a 43-byte picture in a `Link` header. Browsers fetch
+- **Page check** (`page_check`, on by default). Every HTML page names a 42-byte picture in a `Link` header. Browsers fetch
   it, programs usually do not. The Campaigns page counts both, for clients that got in and for blocked ones. No script,
   no cookie, the page is not changed, no address is written. It needs a trap seed, a site served through the proxy and a
   Content-Security-Policy that lets the site load its own images.

@@ -155,6 +155,14 @@ class Sim:
         if i % 20 == 0:
             self.sensor.find_campaigns()
 
+    async def quote(self, ip: str, ua: str, cc: str) -> None:
+        """One question to the price API, from a page of the shop."""
+        await self.hit("shop.example", "/api/quote", ip, ua, cc, method="POST", dt=0.1,
+                       headers={"Accept": "application/json", "Accept-Language": "en-US,en;q=0.9", "Referer": "https://shop.example/"})
+        self.quotes = getattr(self, "quotes", 0) + 1
+        if self.quotes % 10 == 0:
+            self.sensor.find_campaigns()
+
     async def mistaken(self) -> None:
         """A person behind a privacy extension that drops Accept-Language: refused, and the 403 page is loaded."""
         ip, ua = "2001:db8:77:1::5", BROWSERS[0]
@@ -312,6 +320,18 @@ async def simulate(out: Path) -> None:
                 "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
                 "US"))) for i in range(6)],
         ]
+        # a collector that drives a real browser through a pool of home connections: only its pace gives it away
+        pool = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36"
+        for i in range(140):
+            at = 163.3 + i * 0.026
+            for _ in range(rng.randint(2, 6)):
+                events.append((at, lambda ip=f"2001:db8:{0x9000 + i:x}:1::7": sim.quote(ip, pool, "DE")))
+                at += rng.uniform(11, 16) / 3600
+        for i in range(90):                   # people ask the same API at their own pace
+            at = 163.2 + rng.random() * 3.7
+            for _ in range(rng.choice((1, 2, 3))):
+                events.append((at, lambda ip=f"2001:db8:{0xa000 + i:x}:1::7": sim.quote(ip, BROWSERS[0], "DE")))
+                at += rng.uniform(35, 260) / 3600
         for h in range(DAYS * 24):            # people, busier in the (UTC+3) daytime
             local = (h + 3) % 24
             events += [(h + rng.random(), sim.human) for _ in range(rng.randint(5, 9) if 8 <= local <= 23 else rng.randint(0, 2))]
@@ -349,7 +369,8 @@ SHOTS = [   # file, path, window height
     ("overview", "/?hours=168", 1300),
     ("events", "/events?hours=168", 1000),
     ("clients", "/clients?hours=168", 1100),
-    ("campaigns", "/campaigns?hours=168", 780),
+    ("campaigns", "/campaigns?hours=168", 1080),
+    ("install", "/kb?guide=install", 1180),
     ("client", None, 900),
     ("settings", "/settings", 1280),
     ("kb", "/kb", 1130),

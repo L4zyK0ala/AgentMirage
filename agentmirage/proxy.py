@@ -31,7 +31,7 @@ from aiohttp import ClientError, ClientSession, ClientTimeout, WSMsgType, web
 from multidict import CIMultiDict, CIMultiDictProxy
 from urllib.parse import unquote
 
-from . import blocklist, bots, campaigns, catalog, env, fingerprint, game, llm_guard, pagecheck, redis_state, refusal, settings, syslog_out, tarpit, webhook
+from . import blocklist, bots, campaigns, catalog, env, fingerprint, game, llm_guard, pace, pagecheck, redis_state, refusal, settings, syslog_out, tarpit, webhook
 from .deception import decoy_env, inject_comment, robots_with_trap, trap_body, traps_for
 from .engine import Event, IpState, Request as EngineRequest, Rules, _is_asset, ua_family
 from .static import StaticSite, file_bytes, is_html
@@ -256,6 +256,7 @@ class Sensor:
         self.pages = pagecheck.PageCheck()
         self.page_paths = {s.name: pagecheck.path_for(cfg.trap_seed, s.name) for s in cfg.sites if s.page_check}
         self.campaigns = campaigns.CampaignTracker()
+        self.paces = pace.PaceTracker()
         self.campaign_defence = False
         self.campaign_loads: dict[tuple[str, str, str], int] = {}           # (day, site, fingerprint) -> clients
         self.in_campaign: dict[tuple[str, str], tuple[str, float]] = {}     # (site, client) -> (fingerprint, time)
@@ -283,7 +284,7 @@ class Sensor:
         rules.index[MANUAL_RULE["id"]] = MANUAL_RULE
         rules.index[fingerprint.RULE_ID] = fingerprint.RULE
         rules.index[tarpit.RULE_ID] = tarpit.RULE
-        rules.index.update({r["id"]: r for r in (*game.RULES, *llm_guard.RULES, bots.AI_RULE, campaigns.RULE)})
+        rules.index.update({r["id"]: r for r in (*game.RULES, *llm_guard.RULES, bots.AI_RULE, campaigns.RULE, pace.RULE)})
         for cat in (bots.CATEGORY, MANUAL_RULE["category"], llm_guard.UNINSPECTED_CATEGORY):
             if cat not in rules.categories:   # appended: stored ranks of the other categories stay valid
                 rules.categories.append(cat)
@@ -442,6 +443,12 @@ class Sensor:
             except Exception:
                 log.exception("campaign counter write failed")
                 self.campaign_loads = loads
+        if pace_rows := self.paces.take():
+            try:
+                self.store.add_paces(pace_rows)
+            except Exception:
+                log.exception("pace counter write failed")
+                self.paces.restore(pace_rows)
 
     def flush_refusals(self) -> None:
         if not self.open_refusals and not self.loaded_refusals:
@@ -461,6 +468,8 @@ class Sensor:
         before = set(self.campaigns.active)
         try:
             self.campaigns.evaluate(now, lambda site, client: self.pages.known(site, client, now), self.pages.proven)
+            for site, where, _ in self.paces.evaluate(now):
+                log.info("one pace from many addresses on %s: %s", site, where)
         except Exception:      # the counters' loop must go on
             log.exception("campaign check failed")
             return
@@ -507,7 +516,7 @@ class Sensor:
             if pixel and not is_prefetch(request.headers):
                 self.pages.view(day_of(now), site.name, ip, ua, True, now)
             body = refusal.page(code, self.notice, accept_language=request.headers.get("accept-language", ""),
-                                contact=site.contact, pixel=pixel, retry=reason == "campaign" and pixel is not None)
+                                contact=site.contact, pixel=pixel, retry=reason == "campaign" and pixel is not None and pace.RULE_ID not in hits)
             return web.Response(status=403, text=body, content_type="text/html", headers={
                 **headers, "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; "
                                                       "base-uri 'none'; frame-ancestors 'none'"})
@@ -669,6 +678,13 @@ class Sensor:
                 hits.append(campaigns.RULE_ID)
                 self.in_campaign[site.name, unit(ip)] = (fp, now)
 
+        paced = None
+        if (kind is None and request.method not in ("OPTIONS", "HEAD") and not nav and not passing and ua_family(ua) == "browser"
+                and not _is_asset(request.path) and pace.RULE_ID not in site.disable):
+            paced = self.paces.record(site.name, request.path, pace.signature(fp, ua), unit(ip), ua, now)
+            if paced:
+                hits.append(pace.RULE_ID)
+
         tp_prefix = None if verdict else (tarpit.tarpit_prefix(self.cfg.trap_seed, site.name) if self.tarpit_on else None)
         if tp_prefix and request.path.startswith(tp_prefix):
             assert self.cfg.trap_seed is not None
@@ -728,8 +744,10 @@ class Sensor:
                     and not request.path.startswith(tuple(site.payload_exempt))):
                 refuse = True
             by_rule = refuse and not held
-            in_a_campaign = self.campaign_defence and campaigns.RULE_ID in hits and trap is None
+            in_a_campaign = self.campaign_defence and (campaigns.RULE_ID in hits or paced is not None) and trap is None
             if refuse or refused_ai or in_a_campaign:
+                if paced:
+                    self.paces.refused(paced, now)
                 self.observe(site, request, ip, ua, hits, marks, 403, st, now, nav, refused_bot or refused_ai, hfp=fp)
                 self.count_refused(site, request, ip, st, now)
                 reason = ("ai" if refused_ai else "bot" if refused_bot else "rule" if by_rule

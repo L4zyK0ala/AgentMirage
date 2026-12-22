@@ -129,6 +129,9 @@ def daily_text(db: sqlite3.Connection, day: dt.date, mode: str, extra: str | Non
     for c in s["campaigns"][:3]:
         lines += ["", t(f"Collection campaign on {c['site']}: {num(c['ips'])} IPs, {num(c['requests'])} requests, {num(c['refused'])} refused ({c['section']})",
                         f"{c['site']} üzerinde veri toplama kampanyası: {num(c['ips'])} IP, {num(c['requests'])} istek, {num(c['refused'])} engellendi ({c['section']})")]
+    for c in s["paces"][:3]:
+        lines += ["", t(f"Collector on {c['site']}{c['endpoint']}: {num(c['ips'])} IPs, {num(c['requests'])} calls at one pace ({round(c['pace'])} s), {num(c['refused'])} refused",
+                        f"{c['site']}{c['endpoint']} adresinde veri toplayıcı: {num(c['ips'])} IP, aynı tempoda ({round(c['pace'])} sn) {num(c['requests'])} sorgu, {num(c['refused'])} engellendi")]
     if s["passed"]:
         lines += ["", t(f"Suspicious but not refused: {num(s['passed'])} IPs", f"Şüpheli ama engellenmeyen: {num(s['passed'])} IP")]
     g = s["game"]

@@ -38,6 +38,12 @@ the validator rejects nested quantifiers (attacker-controlled input, ReDoS).
   browser engine have passed the check on that site, so a policy or a browser that blocks the picture cannot turn
   visitors into a campaign. The rule scores 0 and refuses only with the campaign defence on and never a client that
   passed the check, so a visitor caught on the first page gets in after a reload.
+* `client.same_pace` (`pace.py`) compares the time between two calls of one address to one endpoint. A group (User-Agent plus
+  header fingerprint) is a collector when 20+ addresses called again within the hour, 80% of the gaps lie between 0.6 and
+  1.6 times the group's median (2 s to 3 min), and at most 40% of the other visitors' gaps, of which there must be 20, lie there
+  too. An address is refused when it calls again at that pace, then for an hour after its last call; its first call passes, so
+  a visitor with the same browser is not affected. What gets past it: a new address for every call, pauses drawn
+  from a wide range, or an endpoint that nobody else uses. The proxy keeps the groups in memory; a restart forgets them.
 * The page check (`pagecheck.py`) is a `Link: <...>; rel=preload; as=image` header on HTML pages and an `<img>` on the 403
   page. The site's own files would not do: a CDN answers those without asking the proxy. It is easy to fake for someone
   who reads this; it raises the cost, and it measures mistakes.

@@ -3,7 +3,7 @@
 A browser that opens a page also fetches what the page points at. A script that copies a browser's User-Agent (and,
 one day, all of its headers) usually reads the HTML and leaves. The site's own images and styles do not show the
 difference, because a CDN answers those before they reach the proxy. So every HTML page carries one extra response
-header, ``Link: </assets/px-…>; rel=preload; as=image``, that names a 43-byte picture nobody caches; the 403 page
+header, ``Link: </assets/px-…>; rel=preload; as=image``, that names a 42-byte picture nobody caches; the 403 page
 holds the same picture in an ``<img>``. The page itself is not changed and nothing runs in the browser.
 
 What it is used for:

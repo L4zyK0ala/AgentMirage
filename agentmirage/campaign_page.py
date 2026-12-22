@@ -31,7 +31,11 @@ def state_chip(c: dict[str, Any], now: float) -> str:
     return f'<span class="chip">{t("quiet", "durdu")}</span> <span class="muted small">{_e(_ago(c["last"], now))}</span>'
 
 
-def strip(ctx: Ctx, camps: list[dict[str, Any]]) -> str:
+def secs(v: float) -> str:
+    return t(f"{round(v)} s", f"{round(v)} sn") if v < 120 else t(f"{round(v / 60)} min", f"{round(v / 60)} dk")
+
+
+def strip(ctx: Ctx, camps: list[dict[str, Any]], paces: list[dict[str, Any]]) -> str:
     """One line per campaign for the top of the overview."""
     out = []
     for c in camps[:3]:
@@ -41,16 +45,48 @@ def strip(ctx: Ctx, camps: list[dict[str, Any]]) -> str:
                  f"neredeyse hepsi <b>{_e(c['section'])}</b> altında; {pct(c['refused'], c['requests'])} engellendi.")
         out.append(f'<section class="posture">{state_chip(c, ctx.now)}<p>{text}</p>'
                    f'<a class="btn small" style="margin-left:auto" href="{_e(href(c, ctx.hours))}">{t("Open campaign", "Kampanyayı aç")}</a></section>')
+    for c in paces[:2]:
+        text = t(f"Collector on <b>{_e(c['site'])}</b>: {num(c['ips'])} addresses query <b>{_e(c['endpoint'])}</b> at the same pace, "
+                 f"every {secs(c['pace'])}; {pct(c['refused'], c['requests'])} blocked.",
+                 f"<b>{_e(c['site'])}</b> üzerinde veri toplayıcı: {num(c['ips'])} adres <b>{_e(c['endpoint'])}</b> adresini aynı tempoda, "
+                 f"{secs(c['pace'])} arayla sorguluyor; {pct(c['refused'], c['requests'])} engellendi.")
+        out.append(f'<section class="posture">{state_chip(c, ctx.now)}<p>{text}</p>'
+                   f'<a class="btn small" style="margin-left:auto" href="/campaigns?hours={ctx.hours}">{t("Open campaigns", "Kampanyaları aç")}</a></section>')
     return "".join(out)
+
+
+def _paces(ctx: Ctx, rows: list[dict[str, Any]]) -> str:
+    note = ('<p class="note">' + t("Many addresses with the same browser signature that query one endpoint after the same few seconds, while its "
+                                   "other visitors do not. This also finds a collector that drives a real browser from home connections. "
+                                   "An address is caught when it calls again at that pace; its first call passes.",
+                                   "Aynı tarayıcı imzasını taşıyan çok sayıda adres, tek bir uç noktayı hep aynı saniye aralığıyla sorgular; oranın "
+                                   "diğer ziyaretçileri böyle davranmaz. Ev bağlantıları üzerinden gerçek tarayıcı kullanan toplayıcı da böyle "
+                                   "bulunur. Adres, aynı tempoda yeniden sorgulayınca yakalanır; ilk sorgusu geçer.") + "</p>")
+    if not rows:
+        return note + _empty(t("None in this range.", "Bu aralıkta yok."))
+    body = "".join(
+        f"<tr><td><b>{_e(c['site'])}</b> <span class='mono'>{_e(c['endpoint'])}</span><div class='ua one'>{_e(c['ua'])}</div></td>"
+        f"<td class='num'>{num(c['ips'])}</td><td class='num'>{num(c['requests'])}</td>"
+        f"<td class='num'>{num(c['refused'])} <span class='muted'>· {pct(c['refused'], c['requests'])}</span></td>"
+        f"<td class='nowrap'><b>{secs(c['pace'])}</b><div class='sub'>{t('others', 'diğerleri')}: {secs(c['others'])}</div></td>"
+        f"<td class='nowrap'>{_e(_t(c['first'], '%d.%m %H:%M'))}<div class='sub'>{_e(span(c['last'] - c['first']))}</div></td>"
+        f"<td class='nowrap'>{state_chip(c, ctx.now)}</td>"
+        f"<td><a class='btn small' href='{_e('/events?' + urlencode({'rule': 'client.same_pace', 'site': c['site'], 'hours': ctx.hours}))}'>{t('Events', 'Olaylar')}</a></td></tr>"
+        for c in rows)
+    heads = [t("Endpoint", "Uç nokta"), t("Addresses", "IP"), t("Calls", "Sorgu"), t("Blocked", "Engellenen"), t("Between calls", "Sorgu aralığı"),
+             t("Since", "Başlangıç"), t("State", "Durum"), ""]
+    return (note + "<div class='scroll'><table><thead><tr>" + "".join(f"<th>{h}</th>" for h in heads) + f"</tr></thead><tbody>{body}</tbody></table></div>")
 
 
 def _defence(ctx: Ctx, on: bool, blocking: bool) -> str:
     text = t("Off: a request that belongs to a campaign is only marked (rule client.campaign). On: it is refused in block mode, "
              "also when the collector fixes the detail that gives it away today. A client that has loaded a page like a "
-             "browser is never refused by this. A real visitor caught on the first page gets in after reloading it.",
+             "browser is not part of a page campaign; a real visitor caught on the first page gets in after reloading it. Collectors "
+             "that keep one pace (rule client.same_pace) are refused from their second call on.",
              "Kapalıyken kampanyaya ait istek yalnız işaretlenir (client.campaign kuralı). Açıkken engelleme modunda "
              "reddedilir; toplayan taraf bugün kendini ele veren ayrıntıyı düzeltse bile. Bir sayfayı tarayıcı gibi "
-             "yüklemiş istemci bu yüzden hiç reddedilmez. İlk sayfada takılan gerçek ziyaretçi, sayfayı yenileyince girer.")
+             "yüklemiş istemci sayfa kampanyasından sayılmaz; ilk sayfada takılan gerçek ziyaretçi, sayfayı yenileyince girer. "
+             "Aynı tempoda sorgulayanlar (client.same_pace kuralı) ikinci sorgularından itibaren reddedilir.")
     extra = "" if blocking or not on else " " + t("The console is in observe mode, so nothing is refused now.",
                                                   "Konsol izleme modunda olduğu için şu anda hiçbir şey reddedilmiyor.")
     return (f'<div class="body rowact">{toggle(ctx, "campaign_defence", on, {}, t("refuse", "reddet"), t("only mark", "yalnız işaretle"))}</div>'
@@ -78,11 +114,13 @@ def _page_loads(rows: list[dict[str, Any]]) -> str:
             + f"</tr></thead><tbody>{body}</tbody></table></div>")
 
 
-def campaigns_page(ctx: Ctx, camps: list[dict[str, Any]], pages: list[dict[str, Any]], defence: bool) -> str:
-    ips, req, ref = (sum(c[k] for c in camps) for k in ("ips", "requests", "refused"))
+def campaigns_page(ctx: Ctx, camps: list[dict[str, Any]], pages: list[dict[str, Any]], paces: list[dict[str, Any]],
+                   defence: bool) -> str:
+    every = [*camps, *paces]
+    ips, req, ref = (sum(c[k] for c in every) for k in ("ips", "requests", "refused"))
     loaded = sum(c["loaded"] for c in camps)
     strip_ = kpi_strip([
-        (t("Campaigns", "Kampanya"), len(camps), t(f"{sum(c['active'] for c in camps)} running now", f"şu anda süren: {sum(c['active'] for c in camps)}"), ""),
+        (t("Campaigns", "Kampanya"), len(every), t(f"{sum(c['active'] for c in every)} running now", f"şu anda süren: {sum(c['active'] for c in every)}"), ""),
         (t("Addresses", "IP adresi"), num(ips), t("behind them", "bu kampanyalarda"), ""),
         (t("Requests", "İstek"), num(req), t("recorded", "kayıtlı"), ""),
         (t("Blocked", "Engellenen"), num(ref), t(f"{pct(ref, req)} of the requests", f"isteklerin içinde {pct(ref, req)}") if req else "—", ""),
@@ -108,6 +146,7 @@ def campaigns_page(ctx: Ctx, camps: list[dict[str, Any]], pages: list[dict[str, 
                                    "Aynı HTTP parmak izini taşıyan çok sayıda adres, her biri bir iki sayfa ister ve neredeyse hepsi sitenin "
                                    "aynı bölümündedir. Adresleri tek tek engellemek pek işe yaramaz: çoğu bir daha kullanılmaz.") + "</p>")
     body = (f'{strip_}<div class="grid">{_panel(t("Collection campaigns", "Veri toplama kampanyaları"), note + table, "c12", dict(ranges()).get(ctx.hours, ""))}</div>'
+            f'<div class="grid">{_panel(t("Collectors that keep one pace", "Aynı tempoda sorgulayanlar"), _paces(ctx, paces), "c12", dict(ranges()).get(ctx.hours, ""))}</div>'
             f'<div class="grid start">{_panel(t("Who loads the page like a browser", "Sayfayı tarayıcı gibi yükleyenler"), _page_loads(pages), "c8", t("last 14 days", "son 14 gün"))}'
             f'{_panel(t("Campaign defence", "Kampanya savunması"), _defence(ctx, defence, ctx.mode == "block"), "c4")}</div>')
     return shell(ctx, "campaigns", t("Campaigns", "Kampanyalar"),

@@ -2,6 +2,7 @@
 
     python -m agentmirage replay /var/log/nginx/access.log*        # .gz is fine
     python -m agentmirage replay --format json --ip-from x_forwarded_for --trusted 10.0.0.0/8 app.jsonl
+    python -m agentmirage replay export.csv                         # a CSV export of Kibana Discover, or any CSV with a header row
 
 Nothing is installed in front of anything; the same engine and rules as the live
 sensor run over the log, and a report says which clients would have reached
@@ -11,6 +12,7 @@ CyberStrikeAI web-shell probe, for one) cannot fire here.
 
 from __future__ import annotations
 
+import csv
 import datetime as dt
 import gzip
 import json
@@ -20,8 +22,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable, Iterator, TextIO
 
-from . import catalog
-from .engine import Event, IpState, Request, Rules, ua_family
+from . import catalog, pace
+from .engine import Event, IpState, Request, Rules, _is_asset, ua_family
 from .i18n import t
 from .netutil import _nets, resolve_client_ip
 from .store import Store
@@ -33,17 +35,17 @@ COMBINED = re.compile(
 )
 QUOTED = re.compile(r'"((?:[^"\\]|\\.)*)"')
 JSON_KEYS = {
-    "ip": ("remote_addr", "client_ip", "clientip", "ip", "src_ip", "remote_ip"),
+    "ip": ("remote_addr", "client_ip", "clientip", "ip", "src_ip", "remote_ip", "source.ip", "client.ip"),
     "time": ("time_iso8601", "time_local", "timestamp", "@timestamp", "time", "ts", "msec"),
-    "method": ("request_method", "method"),
-    "uri": ("request_uri", "uri", "path", "url"),
+    "method": ("request_method", "method", "http.request.method", "http_method"),
+    "uri": ("request_uri", "uri", "path", "url", "url.path", "url.original"),
     "query": ("args", "query_string", "query"),
     "request": ("request",),
-    "status": ("status", "status_code"),
-    "ua": ("http_user_agent", "user_agent", "ua", "useragent"),
+    "status": ("status", "status_code", "http_status", "http.response.status_code"),
+    "ua": ("http_user_agent", "user_agent", "ua", "useragent", "user_agent.original"),
     "xff": ("http_x_forwarded_for", "x_forwarded_for", "xff"),
     "real_ip": ("http_x_real_ip", "x_real_ip"),
-    "host": ("host", "http_host", "server_name"),
+    "host": ("host", "http_host", "server_name", "url.domain"),
 }
 MAX_CLIENTS = 200_000
 
@@ -69,6 +71,7 @@ class Report:
     last_t: float | None = None
     clients: dict[str, dict[str, Any]] = field(default_factory=dict)
     rules: Counter = field(default_factory=Counter)
+    paces: list[dict[str, Any]] = field(default_factory=list)       # pace.py: collectors that keep one pace
 
 
 def _first(d: dict[str, Any], keys: Iterable[str]) -> Any:
@@ -88,7 +91,7 @@ def _parse_time(v: Any) -> float | None:
         return float(s) / (1000 if float(s) > 1e11 else 1)
     except ValueError:
         pass
-    for fmt in ("%d/%b/%Y:%H:%M:%S %z",):
+    for fmt in ("%d/%b/%Y:%H:%M:%S %z", "%b %d, %Y @ %H:%M:%S.%f"):     # the second one: Kibana, in the viewer's time zone
         try:
             return dt.datetime.strptime(s, fmt).timestamp()
         except ValueError:
@@ -161,6 +164,38 @@ def parse_json(raw: str, ip_from: str, trusted) -> Line | None:
                 status=status, ua=str(_first(d, JSON_KEYS["ua"]) or ""), host=str(_first(d, JSON_KEYS["host"]) or ""))
 
 
+def _bare_ip(v: Any) -> str:
+    """The first address of ``203.0.113.7:53932, 10.0.0.1``, without its port."""
+    s = str(v or "").split(",")[0].strip()
+    if s.startswith("["):
+        return s[1:].split("]")[0]
+    return s.split(":")[0] if s.count(":") == 1 else s
+
+
+def read_csv(path: Path, ip_from: str, trusted, report: Report) -> list[Line]:
+    """Rows of a CSV export, oldest first (Kibana writes the newest first). A log without the method is accepted: an empty
+    204 is then taken for a browser's preflight question, everything else for a GET."""
+    csv.field_size_limit(1 << 24)
+    out = []
+    with _open(path) as fh:
+        for row in csv.DictReader(fh):
+            report.lines += 1
+            d = {k: v for k, v in row.items() if k and isinstance(v, str)}
+            chain = ", ".join(_bare_ip(p) for p in str(_first(d, JSON_KEYS["xff"]) or "").split(",") if p.strip())
+            d.update({k: chain for k in JSON_KEYS["xff"] if k in d})
+            if not _first(d, JSON_KEYS["ip"]):              # only the forwarded chain was logged
+                d["ip"] = chain.split(", ")[-1] if ip_from == "x_forwarded_for" else _bare_ip(chain)
+            if not _first(d, JSON_KEYS["method"]) and _first(d, JSON_KEYS["uri"]):
+                d["method"] = "OPTIONS" if str(_first(d, JSON_KEYS["status"])) == "204" else "GET"
+            line = parse_json(json.dumps(d), ip_from, trusted)
+            if line is None:
+                report.skipped += 1
+            else:
+                report.parsed += 1
+                out.append(line)
+    return sorted(out, key=lambda x: x.t)
+
+
 def _open(path: Path) -> TextIO:
     if path.suffix == ".gz":
         return gzip.open(path, "rt", encoding="utf-8", errors="replace")
@@ -171,6 +206,9 @@ def read_lines(paths: list[Path], fmt: str, ip_from: str, trusted_cidrs: list[st
                report: Report) -> Iterator[Line]:
     trusted = _nets(trusted_cidrs)
     for p in paths:
+        if fmt == "csv" or fmt == "auto" and p.name.removesuffix(".gz").endswith(".csv"):
+            yield from read_csv(p, ip_from, trusted, report)
+            continue
         with _open(p) as fh:
             for raw in fh:
                 raw = raw.rstrip("\n")
@@ -193,9 +231,15 @@ def replay(paths: list[Path], *, fmt: str = "auto", ip_from: str = "remote_addr"
     report = Report()
     states: OrderedDict[str, IpState] = OrderedDict()
     pending_commits = 0
+    paces, look = pace.PaceTracker(), 0.0
     for ln in read_lines(paths, fmt, ip_from, trusted or [], report):
         report.first_t = ln.t if report.first_t is None else min(report.first_t, ln.t)
         report.last_t = ln.t if report.last_t is None else max(report.last_t, ln.t)
+        if ua_family(ln.ua) == "browser" and ln.method not in ("OPTIONS", "HEAD") and not _is_asset(ln.path):
+            if ln.t >= look:                     # as often as the live sensor looks
+                paces.evaluate(ln.t)
+                look = ln.t + 30
+            paces.record(ln.host or site, ln.path, pace.signature("", ln.ua), ln.ip, ln.ua, ln.t)
         st = states.get(ln.ip)
         if st is None:
             st = states[ln.ip] = IpState()
@@ -238,6 +282,11 @@ def replay(paths: list[Path], *, fmt: str = "auto", ip_from: str = "remote_addr"
         if pending_commits:
             store.db.commit()
         store.close()
+    found: dict[tuple[str, str, str], dict[str, Any]] = {}
+    for (_, *key), r in paces.take().items():
+        cur = found.setdefault(tuple(key), {"site": key[0], "endpoint": key[1], **r, "ips": 0, "calls": 0, "marked": 0})
+        cur.update(last=r["last"], **{k: cur[k] + r[k] for k in ("ips", "calls", "marked")})
+    report.paces = sorted(found.values(), key=lambda c: -c["calls"])
     return report
 
 
@@ -272,21 +321,31 @@ def format_report(r: Report, top: int = 20) -> str:
             out.append(f"{c['max_level']:<7} {round(c['max_points']):>4}p  {c['ip']:<39} {c['category'] or '-'}{fws}")
             out.append(f"        {_ts(c['first'])} → {_ts(c['last'])}  {rules}")
             out.append(f"        UA: {c['ua'][:110]}")
+    if r.paces:
+        out += ["", t("Collectors that keep one pace (rule client.same_pace)", "Aynı tempoda sorgulayan toplayıcılar (client.same_pace kuralı)"), "-" * 78]
+        for c in r.paces:
+            share = round(100 * c["marked"] / c["calls"])
+            out += [f"{c['site']} {c['endpoint']}",
+                    t(f"        {c['ips']} addresses, {c['calls']} calls, one every {c['pace']:.0f} s per address (other visitors: {c['others']:.0f} s)",
+                      f"        {c['ips']} adres, {c['calls']} sorgu, adres başına {c['pace']:.0f} sn arayla (diğer ziyaretçiler: {c['others']:.0f} sn)"),
+                    t(f"        the campaign defence would refuse {c['marked']} of them ({share}%)",
+                      f"        kampanya savunması bunların {c['marked']} tanesini reddederdi (%{share})"),
+                    f"        UA: {c['ua'][:110]}"]
     if r.rules:
         out += ["", t("Rules that scored", "Puan veren kurallar"), "-" * 78]
         out += [f"{n:>7}  {rid}" for rid, n in r.rules.most_common(15)]
-    if r.parsed and not ranked:
+    if r.parsed and not ranked and not r.paces:
         out += ["", t("Nothing reached the watch level in this log.", "Bu logda izleme düzeyine ulaşan istemci yok.")]
     if r.lines and r.parsed == 0:
-        out += ["", t("No line could be read: check --format (combined or json).",
-                      "Hiçbir satır okunamadı: --format değerini kontrol edin (combined ya da json).")]
+        out += ["", t("No line could be read: check --format (combined, json or csv).",
+                      "Hiçbir satır okunamadı: --format değerini kontrol edin (combined, json ya da csv).")]
     return "\n".join(out)
 
 
 def report_json(r: Report) -> dict[str, Any]:
     return {
         "lines": r.lines, "parsed": r.parsed, "skipped": r.skipped, "first": r.first_t, "last": r.last_t,
-        "rules": dict(r.rules),
+        "rules": dict(r.rules), "paces": r.paces,
         "clients": [
             {**c, "rules": dict(c["rules"]), "frameworks": sorted(c["frameworks"])}
             for c in r.clients.values() if c["max_level"] != "none"

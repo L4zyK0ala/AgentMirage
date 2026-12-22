@@ -434,15 +434,20 @@ location = /_agentmirage_verdict {{
     proxy_set_header X-Forwarded-Uri $request_uri;
     proxy_set_header X-Forwarded-Host $host;
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-    proxy_connect_timeout 2s;
-    proxy_read_timeout 5s;
+    proxy_connect_timeout 1s;
+    proxy_read_timeout 1s;
+    # AgentMirage does not answer: let the request pass. Without these lines nginx would answer 500.
+    proxy_intercept_errors on;
+    error_page 500 502 503 504 =204 @agentmirage_down;
 }}
+location @agentmirage_down {{ internal; return 204; }}
 
 # 2. Add this line to the locations to judge (in location / it covers the whole site):
 #
 #     auth_request /_agentmirage_verdict;
 #
-# If AgentMirage does not answer, nginx answers 500: keep the container running.
+# AgentMirage answers 500 on purpose when nginx's address is not in client_ip.trusted_proxies. With the lines above such
+# requests pass too, so check once that the console shows your own visit.
 """
     if front == "traefik":
         return "traefik-agentmirage.yml", f"""# AgentMirage verdict for Traefik (ForwardAuth), for the file provider.

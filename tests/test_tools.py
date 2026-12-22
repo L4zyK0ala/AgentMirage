@@ -77,6 +77,31 @@ class ReplayTests(unittest.TestCase):
         self.assertIn("198.51.100.77", rep.clients)
 
 
+    def test_kibana_csv_and_one_pace(self):
+        rows = []
+        for i in range(90):                    # a collector: a preflight and a call every 13 seconds from each address
+            for k in range(4):
+                t = i * 20 + k * 13
+                rows += [(t, f"198.51.100.{i}", 204, "X11; Linux"), (t + 1, f"198.51.100.{i}", 200, "X11; Linux")]
+        for i in range(30):                    # people
+            rows += [(i * 30 + k * (40 + 9 * i), f"203.0.113.{i}", 200, "Windows NT 10.0") for k in range(2)]
+        log = Path(self.tmp.name) / "export.csv"
+        with log.open("w") as fh:
+            fh.write('"@timestamp","http_status","uri","user_agent","server_name","xff"\n')
+            for t, ip, status, system in sorted(rows, reverse=True):          # newest first, like Kibana
+                fh.write(f'"Dec 22, 2026 @ 10:{t // 60:02}:{t % 60:02}.000",{status},"/api/offer","Mozilla/5.0 ({system}) Chrome/142.0 Safari/537.36",'
+                         f'"shop.example","{ip}:53932, 10.0.0.1"\n')
+        r = replay([log])
+        self.assertEqual((r.parsed, r.skipped), (len(rows), 0))
+        c, = r.paces
+        self.assertEqual((c["site"], c["endpoint"], round(c["pace"]), c["calls"]), ("shop.example", "/api/offer", 13, 360))
+        self.assertGreater(c["marked"], 50)
+        self.assertIn("client.same_pace", format_report(r))
+        self.assertEqual(json.loads(json.dumps(report_json(r)))["paces"][0]["ips"], 90)
+        r = replay([log], ip_from="x_forwarded_for", trusted=["10.0.0.0/8"])
+        self.assertEqual(r.paces[0]["ips"], 90)
+
+
 class ExportTests(unittest.TestCase):
     def test_modsecurity(self):
         sigs = export.select("high")

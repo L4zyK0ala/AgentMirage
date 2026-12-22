@@ -9,6 +9,7 @@ from __future__ import annotations
 from typing import Any
 from urllib.parse import urlencode
 
+from . import kb_install
 from .console import _e
 from .i18n import t
 from .pages import Ctx, shell
@@ -254,7 +255,8 @@ def _link(guide_id: str = "") -> str:
 def _nav(guides: list[dict[str, Any]], current: str) -> str:
     def item(guide_id: str, label: str) -> str:
         return f'<a href="{_e(_link(guide_id))}"{" aria-current=page" if guide_id == current else ""}>{_e(label)}</a>'
-    blocks = [f'<div><h2>{t("Start here", "Başlangıç")}</h2>{item("", t("How it connects", "Nasıl bağlanır?"))}</div>']
+    blocks = [f'<div><h2>{t("Start here", "Başlangıç")}</h2>{item("", t("How it connects", "Nasıl bağlanır?"))}</div>',
+              f'<div><h2>{t("Installation", "Kurulum")}</h2>{"".join(item(i, name) for i, name in kb_install.nav())}</div>']
     blocks += [f'<div><h2>{_e(label)}</h2>{"".join(item(g["id"], g["title"]) for g in guides if g["cat"] == cat)}</div>'
                for cat, label in _groups()]
     return f'<nav class="kb-nav" aria-label="{t("Guides", "Rehberler")}">{"".join(blocks)}</nav>'
@@ -276,6 +278,7 @@ def _intro(guides: list[dict[str, Any]], base: str) -> str:
     "AgentMirage zaten kullandığınız güvenlik ürünlerinin yanında çalışır, onların yerine geçmez. Bilinen saldırıları WAF'ınız "
     "durdurmaya devam eder. AgentMirage otomatik YZ ajanlarını arar, tuzağa çeker ve bulduklarını diğerlerine bildirir."))}</p>
 {_flow_svg()}
+<p><a class="btn primary" href="{_e(_link("install"))}">{t("Choose how to install it", "Kurulum yolunu seçin")}</a></p>
 <h3>{t("Four ways to connect", "Dört bağlantı yolu")}</h3>
 <div class="scroll" style="border:0"><table><thead><tr><th>{t("Way", "Yol")}</th><th>{t("What happens", "Ne olur?")}</th><th>{t("Guides", "Rehberler")}</th></tr></thead><tbody>{methods}</tbody></table></div>
 <h3>{t("Feed addresses of this console", "Bu konsolun liste adresleri")}</h3>
@@ -316,9 +319,10 @@ def kb_page(ctx: Ctx, base_url: str, guide: str = "") -> str:
     order = [cat for cat, _ in _groups()]
     guides = sorted(_guides(base_url), key=lambda g: order.index(g["cat"]))       # as listed on the left
     chosen = next((g for g in guides if g["id"] == guide), None)
-    doc = _guide(chosen, guides) if chosen else _intro(guides, base_url)
-    body = f'<div class="kb">{_nav(guides, chosen["id"] if chosen else "")}<article class="doc">{doc}</article></div>'
+    chapter = kb_install.page(guide, _link)
+    doc = chapter or (_guide(chosen, guides) if chosen else _intro(guides, base_url))
+    body = f'<div class="kb">{_nav(guides, guide if chapter else chosen["id"] if chosen else "")}<article class="doc">{doc}</article></div>'
     return shell(ctx, "kb", t("Knowledge base", "Bilgi bankası"),
-                 t("Connect AgentMirage to your firewall, WAF, load balancer or SIEM",
-                   "AgentMirage'ı güvenlik duvarınıza, WAF'ınıza, yük dengeleyicinize ya da SIEM'inize bağlayın"),
+                 t("Install AgentMirage and connect it to your firewall, WAF, load balancer or SIEM",
+                   "AgentMirage'ı kurun; güvenlik duvarınıza, WAF'ınıza, yük dengeleyicinize ya da SIEM'inize bağlayın"),
                  body, ranges_on=False)

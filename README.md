@@ -10,7 +10,7 @@ their own exploits and keep going at machine speed. AgentMirage is an awareness 
 practical sensor: it shows you whether they are already knocking, and gives you a way to
 stop them.
 
-> Status: 0.3.0, active development. Runs in production in front of a few small sites. Expect the
+> Status: 0.4.0, active development. Runs in production in front of a few small sites. Expect the
 > rule catalog to change often.
 
 > **How this was built.** Most of the code, rules and documentation were written by an AI
@@ -46,6 +46,8 @@ console shows who is playing right now, for how long, and whether a script or a 
 ![Settings and SIEM page with Syslog export, active response webhook, endless API trap, and MirageNet controls](docs/img/settings.png)
 
 **Knowledge base (`/kb`).** One guide per product, with steps, the values to enter and commands that already carry your console's address: FortiGate, Palo Alto, pfSense/OPNsense, Cloudflare, AWS WAF, HAProxy, nginx/K8s/Envoy, `nftables`, and Wazuh.
+
+![Installation chapter: four ways to install AgentMirage, each with a drawing, and what each can do](docs/img/install.png)
 
 ![Knowledge base: where AgentMirage sits next to a WAF, four ways to connect it, and the list of guides](docs/img/kb.png)
 
@@ -85,6 +87,7 @@ No installation in front of anything. The same engine runs over your access logs
 pipx install agentmirage                                    # or: pip install agentmirage
 agentmirage replay /var/log/nginx/access.log*                # combined or JSON lines, .gz ok
 agentmirage replay --ip-from x_forwarded_for --trusted 10.0.0.0/8 lb-access.log   # behind a load balancer
+agentmirage replay kibana-export.csv                         # a CSV export of Kibana Discover
 ```
 
 You get the clients that would have been watched, suspected or blocked, the AI framework
@@ -213,6 +216,11 @@ ones that did as possible mistakes. It needs a Content-Security-Policy that allo
 addresses helps little, because most never come back. The Campaigns page shows it as one row. With the campaign defence
 switched on (it is off by default), block mode refuses its requests by behaviour; a visitor who loaded a page like a
 browser is never refused by it. Leave it on "only mark" for a few days and look at the possible mistakes first.
+
+**A collector that keeps one pace** queries one address of your site, usually an API, through hundreds of home
+connections and with a real browser. Headers and addresses give nothing away, but every address asks again after
+the same few seconds. AgentMirage compares that with the endpoint's other visitors (rule `client.same_pace`) and, with the
+campaign defence on, refuses such an address from its second call on. `agentmirage replay` finds them in old logs too.
 
 ## The console
 

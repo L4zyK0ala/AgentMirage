@@ -130,6 +130,22 @@ CREATE TABLE IF NOT EXISTS campaign_loads (
   n    INTEGER NOT NULL,          -- clients counted into a campaign that then loaded the page: probable mistakes
   PRIMARY KEY (day, site, hfp)
 );
+CREATE TABLE IF NOT EXISTS pace_daily (  -- pace.py: collectors that query one endpoint at one pace; no addresses
+  day       TEXT NOT NULL,
+  site      TEXT NOT NULL,
+  endpoint  TEXT NOT NULL,
+  signature TEXT NOT NULL,
+  ua        TEXT NOT NULL,
+  first     REAL NOT NULL,
+  last      REAL NOT NULL,
+  ips       INTEGER NOT NULL,
+  calls     INTEGER NOT NULL,
+  marked    INTEGER NOT NULL,      -- calls that carried the rule
+  refused   INTEGER NOT NULL,
+  pace      REAL NOT NULL, low REAL NOT NULL, high REAL NOT NULL,   -- seconds between two calls of one address
+  others    REAL NOT NULL,         -- the same for the endpoint's other visitors
+  PRIMARY KEY (day, site, endpoint, signature)
+);
 """
 DAY_OFFSET = 3 * 3600        # days are counted in UTC+3, like the console's clock
 
@@ -325,6 +341,17 @@ class Store:
                             [(*k, v) for k, v in rows.items()])
         self.db.commit()
 
+    def add_paces(self, rows: dict[tuple[str, str, str, str], dict[str, Any]]) -> None:
+        self.db.executemany(
+            """INSERT INTO pace_daily (day, site, endpoint, signature, ua, first, last, ips, calls, marked, refused, pace, low, high, others)
+               VALUES (:day, :site, :endpoint, :signature, :ua, :first, :last, :ips, :calls, :marked, :refused, :pace, :low, :high, :others)
+               ON CONFLICT (day, site, endpoint, signature) DO UPDATE SET first = MIN(first, excluded.first), last = MAX(last, excluded.last),
+                 ips = ips + excluded.ips, calls = calls + excluded.calls, marked = marked + excluded.marked,
+                 refused = refused + excluded.refused, pace = excluded.pace, low = excluded.low, high = excluded.high,
+                 others = excluded.others""",
+            [{**r, "day": k[0], "site": k[1], "endpoint": k[2], "signature": k[3]} for k, r in rows.items()])
+        self.db.commit()
+
     # -- the game trap
     def game_save(self, g: dict[str, Any]) -> None:
         """Insert a new game (with ua, family, country) or update the fields a move changes."""
@@ -366,6 +393,7 @@ class Store:
         self.db.execute("DELETE FROM tarpit_daily WHERE day < ?", (day_of(cut),))
         self.db.execute("DELETE FROM page_daily WHERE day < ?", (day_of(cut),))
         self.db.execute("DELETE FROM campaign_loads WHERE day < ?", (day_of(cut),))
+        self.db.execute("DELETE FROM pace_daily WHERE day < ?", (day_of(cut),))
         self.db.execute("DELETE FROM refusals WHERE last < ?", (cut,))
         self.db.execute("DELETE FROM ipstate WHERE last_t < ?", (now - state_days * 86400,))
         self.db.commit()
@@ -402,6 +430,20 @@ def summary(db: sqlite3.Connection, hours: int, skip: list[tuple[str, str]] | No
         "levels": {k: levels.get(k, 0) for k in ("block", "suspect", "watch")},
         "top": top, "rules": rules, "sites": sites, "recent": recent,
     }
+
+
+def paces(db: sqlite3.Connection, hours: int, now: float | None = None, until: float | None = None) -> list[dict[str, Any]]:
+    """Collectors that keep one pace (pace.py) in the range, the most recent first. Addresses are counted once a day."""
+    now = time.time() if now is None else now
+    try:
+        rows = db.execute(
+            """SELECT site, endpoint, signature, ua, MIN(first) AS first, MAX(last) AS last, SUM(ips) AS ips, SUM(calls) AS requests,
+                      SUM(marked) AS marked, SUM(refused) AS refused, pace, low, high, others
+                 FROM pace_daily WHERE last >= ? AND first < ? GROUP BY site, endpoint, signature ORDER BY last DESC LIMIT 20""",
+            (now - hours * 3600, now + 86400 if until is None else until)).fetchall()
+    except sqlite3.OperationalError:       # a database from before this table
+        return []
+    return [dict(r) | {"active": now - r["last"] < 3600} for r in rows]
 
 
 def blocked_members(db: sqlite3.Connection, campaigns: list[tuple[str, str]], hours: int, now: float | None = None) -> int:
@@ -762,7 +804,7 @@ def day_stats(db: sqlite3.Connection, day: dt.date) -> dict[str, Any]:
             WHERE ts >= ? AND ts < ? GROUP BY j.value ORDER BY n DESC, fw""", (start, end))]
     rules = [(r["rule"], r["n"]) for r in db.execute(
         """SELECT j.value AS rule, COUNT(*) AS n FROM events e, json_each(e.scored) j
-            WHERE ts >= ? AND ts < ? AND j.value NOT IN ('bot.declared', 'bot.ai_refused', 'manual.block', 'client.campaign')
+            WHERE ts >= ? AND ts < ? AND j.value NOT IN ('bot.declared', 'bot.ai_refused', 'manual.block', 'client.campaign', 'client.same_pace')
             GROUP BY j.value ORDER BY n DESC, rule LIMIT 10""", (start, end))]
     suspects = {r["ip"] for r in db.execute(
         "SELECT DISTINCT ip FROM events WHERE ts >= ? AND ts < ? AND level IN ('suspect', 'block')", (start, end))}
@@ -777,7 +819,7 @@ def day_stats(db: sqlite3.Connection, day: dt.date) -> dict[str, Any]:
                       "longest": max(r["seconds"] for r in per)}
     except sqlite3.OperationalError:
         pass
-    return {"campaigns": scraping_campaigns(db, 24, end, until=end),
+    return {"campaigns": scraping_campaigns(db, 24, end, until=end), "paces": paces(db, 24, now=end - 1, until=end),
             "attacks": sum(r["n"] for r in attacks), "attack_ips": len({r["ip"] for r in attacks}),
             "bots": sum(r["n"] for r in bots), "bot_ips": len({r["ip"] for r in bots}),
             "categories": group("category"), "countries": group("country"),

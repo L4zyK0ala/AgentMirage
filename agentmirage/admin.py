@@ -26,7 +26,7 @@ from urllib.parse import urlencode
 
 from aiohttp import web
 
-from . import blocklist, bots, campaign_page, campaigns, catalog, community, env, feeds, game_page, kb_page, metrics, notify, pages, refusal, settings, store, syslog_out, webhook
+from . import blocklist, bots, campaign_page, campaigns, catalog, community, env, feeds, game_page, kb_page, metrics, notify, pace, pages, refusal, settings, store, syslog_out, webhook
 from .engine import Rules
 from .i18n import t
 from .store import connect, soc, summary
@@ -158,7 +158,7 @@ def make_app(db_path: str, mode: str, config_path: str | None = None, background
         return [*compiled["signatures"], *settings.valid_signatures(settings.Settings.load(settings_path).signatures)]
     token = secrets.token_urlsafe(24)          # per process: a form from before a restart asks to reload
     compiled = catalog.compiled(catalog.load())
-    rule_list = sorted([*compiled["signatures"], *compiled["behaviors"], bots.RULE, campaigns.RULE],
+    rule_list = sorted([*compiled["signatures"], *compiled["behaviors"], bots.RULE, campaigns.RULE, pace.RULE],
                        key=lambda r: (r["category"], r["id"]))
     rule_ids = {r["id"] for r in rule_list}
     engine_rules = Rules(compiled)
@@ -203,10 +203,10 @@ def make_app(db_path: str, mode: str, config_path: str | None = None, background
             camps = campaigns.scraping_campaigns(db, h, now)
             pairs = [(c["site"], c["hfp"]) for c in camps]
             ref = store.refused(db, h, now) | {"in_campaigns": store.blocked_members(db, pairs, h, now)}
-            return summary(db, h, pairs), soc(db, h, now), store.countries(db, h, now), ref, camps
-        s, so, countries, ref, camps = db_read(read)
+            return summary(db, h, pairs), soc(db, h, now), store.countries(db, h, now), ref, camps, store.paces(db, h, now)
+        s, so, countries, ref, camps, paces = db_read(read)
         manual = sum(1 for u in st.blocks.values() if u > ctx.now)
-        return html(pages.overview(ctx, s, so, countries, ref, manual, camps))
+        return html(pages.overview(ctx, s, so, countries, ref, manual, camps, paces))
 
     async def events(request: web.Request) -> web.Response:
         config, _, eff = state()
@@ -280,8 +280,9 @@ def make_app(db_path: str, mode: str, config_path: str | None = None, background
             if c is None:
                 raise web.HTTPFound("/campaigns?" + urlencode({"hours": ctx.hours}))
             return html(campaign_page.campaign_page(ctx, c, eff["campaign_defence"]))
-        camps, loads = db_read(lambda db: (campaigns.scraping_campaigns(db, ctx.hours, ctx.now), store.pages(db, now=ctx.now)))
-        return html(campaign_page.campaigns_page(ctx, camps, loads, eff["campaign_defence"]))
+        camps, loads, paces = db_read(lambda db: (campaigns.scraping_campaigns(db, ctx.hours, ctx.now), store.pages(db, now=ctx.now),
+                                                  store.paces(db, ctx.hours, ctx.now)))
+        return html(campaign_page.campaigns_page(ctx, camps, loads, paces, eff["campaign_defence"]))
 
     async def visitors(request: web.Request) -> web.Response:
         _, st, eff = state()

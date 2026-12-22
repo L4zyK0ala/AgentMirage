@@ -13,7 +13,8 @@ each of them.
 | **Cloudflare Workers** (`workers`) | passes through a Worker | yes | yes | yes | Wrangler deploys |
 | **Blocklist feed** (`/feed/blocked.txt`) | your load balancer, WAF or firewall refuses | as a result | as a result | as a result | a URL to pull |
 
-A common path: replay a week of logs, then run verdict or the reverse proxy in observe mode for
+The console's Knowledge Base (`/kb?guide=install`) shows the same choice with drawings, and the steps from a first test to
+blocking. A common path: replay a week of logs, then run verdict or the reverse proxy in observe mode for
 a week, then switch to block mode.
 
 ## Verdict mode: nginx, Traefik, Caddy
@@ -63,9 +64,12 @@ location = /_agentmirage_verdict {
     proxy_set_header X-Forwarded-Uri $request_uri;
     proxy_set_header X-Forwarded-Host $host;
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-    proxy_connect_timeout 2s;
-    proxy_read_timeout 5s;
+    proxy_connect_timeout 1s;
+    proxy_read_timeout 1s;
+    proxy_intercept_errors on;                              # AgentMirage does not answer: let it pass
+    error_page 500 502 503 504 =204 @agentmirage_down;
 }
+location @agentmirage_down { internal; return 204; }
 
 location / {
     auth_request /_agentmirage_verdict;
@@ -75,8 +79,8 @@ location / {
 
 nginx needs `ngx_http_auth_request_module` (`nginx -V 2>&1 | grep -o with-http_auth_request_module`);
 most distribution packages include it. nginx shows its own 403 page, not AgentMirage's notice. If
-AgentMirage does not answer, nginx answers 500, so keep the container running (`restart:
-unless-stopped`, the healthcheck in the generated compose file).
+AgentMirage does not answer, requests pass unchecked after at most two seconds. Leave out `error_page`, and nginx answers
+500 instead. The same lines also hide a missing `trusted_proxies` entry, so check once that the console shows your own visit.
 
 ### Traefik (ForwardAuth)
 
@@ -218,7 +222,10 @@ instead of deciding alone; install it as a CRS v4 plugin. Every rule carries `OW
 ```bash
 agentmirage replay /var/log/nginx/access.log*
 agentmirage replay --ip-from x_forwarded_for --trusted 10.0.0.0/8 lb-access.log
+agentmirage replay kibana-export.csv          # a CSV export of Kibana Discover, or any CSV with a header row
 ```
+
+A CSV without the request method is accepted; an empty `204` is then taken for a browser's preflight question.
 
 Add `--db replay.sqlite3` and open the result in the console with
 `agentmirage admin --db replay.sqlite3 --host 127.0.0.1`.
