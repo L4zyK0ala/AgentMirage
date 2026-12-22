@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.2.3 (2026-12-22)
+
+- **The console no longer calls itself a web application firewall.** AgentMirage is a helper next to your WAF;
+  the tagline, page titles, metrics help and READMEs now say so.
+- **Calmer console design on every page** (`agentmirage/theme.py`): neutral surfaces, one accent colour, sentence
+  case, one row of figures, no glows, gradients or animations. No script and no web font, as before.
+- **Dot map.** One dot is one client, coloured by the worst level it reached. It replaces the country shading and
+  the animated arcs, which drew every recent event as a live attack; `AGENTMIRAGE_MAP_HOME` is gone with them.
+- **Knowledge base rewritten as documentation:** an introduction with a diagram of where AgentMirage sits, and one
+  page per product (`/kb?guide=fortigate`) with steps, the values to enter and commands. The drawn vendor screens
+  (whose labels ran out of their boxes) and the `?cat=` filter are gone.
+- Fixed: the overview listed trapped requests as "Passed"; the game trap page drew stray lines between panels;
+  the API trap description lost its path.
+- Fixed: the console did not start on Python 3.11 (a quote style only 3.12 accepts in `game_page.py`).
+
 ## 0.2.2 (2026-12-22)
 
 - **Gzip request bodies reach the upstream intact.** aiohttp decodes gzip, deflate, br and zstd

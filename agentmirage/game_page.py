@@ -10,29 +10,11 @@ from typing import Any
 from urllib.parse import urlencode
 
 from . import game
-from .console import _ago, _e, _empty, _panel, _t, ranges
+from .console import _ago, _e, _empty, _panel, _t, kpi_strip, ranges
 from .i18n import lang, t
 from .pages import Ctx, _box, link_ip, shell, toggle
 
 LIVE_FOR = 180          # seconds after the latest move a game still counts as being played (store.games)
-CSS = """<style>
-.lives{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:14px;padding:14px 16px}
-.live{border:1px solid var(--line-2);border-radius:8px;background:var(--panel-2);padding:14px;display:grid;grid-template-columns:112px minmax(0,1fr);gap:14px}
-.live .big{font:600 26px/1.1 var(--mono);font-variant-numeric:tabular-nums}
-.live .lab{color:var(--muted);font-size:11px}
-.live .who{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px}
-.live .row{display:flex;gap:18px;flex-wrap:wrap;margin:8px 0}
-.live .ua{grid-column:1/-1;-webkit-line-clamp:1}
-.prog{height:7px;border-radius:4px;background:var(--line);overflow:hidden}
-.prog i{display:block;height:100%;background:var(--bar)}
-.yard{display:block;width:100%;height:auto}
-.replay{display:grid;grid-template-columns:minmax(220px,340px) minmax(0,1fr);gap:24px;padding:16px}
-.steps{display:flex;gap:6px;flex-wrap:wrap;margin-top:12px}
-.steps .btn{text-decoration:none}.steps .btn[aria-disabled]{opacity:.45}
-.dots circle:hover{stroke:var(--text);stroke-width:2}
-.note a{color:var(--accent)}
-@media (max-width:700px){.replay{grid-template-columns:1fr}}
-</style>"""
 
 
 def span(seconds: float | None) -> str:
@@ -64,7 +46,7 @@ def yard(board: str) -> str:
     n = game.SIZE
     out = [f'<svg class="yard" viewBox="0 0 {n * 14} {n * 14}" role="img" aria-label="{_e(t("Yard", "Saha"))}">']
     for i, ch in enumerate(board[:n * n]):
-        fill = "var(--line)" if ch == "." else "var(--bar)"
+        fill = "var(--line)" if ch == "." else "var(--accent)"
         out.append(f'<rect x="{i % n * 14 + 1}" y="{i // n * 14 + 1}" width="12" height="12" rx="2" fill="{fill}"/>')
     return "".join(out) + "</svg>"
 
@@ -87,12 +69,12 @@ def live_cards(live: list[dict[str, Any]], now: float) -> str:
                  (t("last move", "son hamle"), _ago(g["last"], now))]
         out.append(
             f'<article class="live"><a href="/game?id={_e(g["id"])}" title="{_e(t("Open the game", "Oyunu aç"))}">{yard(g["board"])}</a><div>'
-            f'<div class="who"><span class="dot pulse" style="--c:var(--sev-critical)"></span>{link_ip(g["ip"])}'
+            f'<div class="who"><span class="dot" style="--c:var(--sev-critical)"></span>{link_ip(g["ip"])}'
             f'<span class="muted mono">{_e(g["country"] or "")}</span>{tag_test(g)}</div>'
             f'<div class="big">{_e(span(now - g["started"]))}</div>'
             f'<div class="lab">{_e(t("playing · game no. {} · {}", "süredir oynuyor · {}. oyunu · {}").format(g["nth"], g["site"]))}</div>'
             f'<div class="row">' + "".join(f'<div><div class="num">{_e(v)}</div><div class="lab">{_e(k)}</div></div>' for k, v in facts)
-            + f'</div>{bar(g["score"])}</div><div class="ua" title="{_e(g["ua"])}">{_e(g["ua"] or "")}</div></article>')
+            + f'</div>{bar(g["score"])}</div><div class="ua one" title="{_e(g["ua"])}">{_e(g["ua"] or "")}</div></article>')
     return f'<div class="lives">{"".join(out)}</div>'
 
 
@@ -117,15 +99,15 @@ def score_chart(rows: list[dict[str, Any]]) -> str:
                    f'<text x="{L - 6}" y="{y(v) + 3:.1f}" text-anchor="end">{num(v)}</text>')
     for i, g in enumerate(done):
         tip = f'{g["ip"]} · {num(g["score"])} · {num(g["moves"])} {t("moves", "hamle")} · {span(g["last"] - g["started"])} · {_t(g["started"])}'
-        out.append(f'<a href="/game?id={_e(g["id"])}"><circle cx="{x(i):.1f}" cy="{y(g["score"]):.1f}" r="4" fill="var(--bar)" '
+        out.append(f'<a href="/game?id={_e(g["id"])}"><circle cx="{x(i):.1f}" cy="{y(g["score"]):.1f}" r="4" fill="var(--accent)" '
                    f'stroke="var(--panel)" stroke-width="1.5"><title>{_e(tip)}</title></circle></a>')
     avg = [statistics.fmean(g["score"] for g in done[max(0, i - 9):i + 1]) for i in range(len(done))]
     pts = " ".join(f"{x(i):.1f},{y(v):.1f}" for i, v in enumerate(avg))
     out.append(f'<polyline points="{pts}" fill="none" stroke="var(--text)" stroke-width="2" stroke-linejoin="round" pointer-events="none"/>'
                f'<text x="{L + 6}" y="{H - 6}">{_t(done[0]["started"])}</text>'
                f'<text x="{W - 4}" y="{H - 6}" text-anchor="end">{_t(done[-1]["started"])}</text></svg>')
-    legend = (f'<div class="legend"><span><i style="--c:var(--bar);border-radius:50%"></i>{t("one game", "bir oyun")}</span>'
-              f'<span><i style="--c:var(--text);height:2px;width:16px"></i>{t("average of the last 10", "son 10 oyunun ortalaması")}</span>'
+    legend = (f'<div class="legend"><span><i class="round" style="--c:var(--accent)"></i>{t("one game", "bir oyun")}</span>'
+              f'<span><i class="line" style="--c:var(--text)"></i>{t("average of the last 10", "son 10 oyunun ortalaması")}</span>'
               f'<span class="muted">{t("dashed: the target nobody reaches", "kesikli çizgi: kimsenin ulaşamadığı hedef")}</span></div>')
     return f'<div class="body">{legend}{"".join(out)}</div>'
 
@@ -148,32 +130,29 @@ def game_page(ctx: Ctx, d: dict[str, Any], on: bool, sites: dict[str, dict[str, 
     seconds = tot["seconds"] + sum(ctx.now - g["last"] for g in playing)
     tiles = [
         (t("Playing now", "Şu an oynayan"), num(len(playing)),
-         t("latest move under 3 min ago", "son hamlesi 3 dk içinde"), "--sev-critical" if playing else "--sev-low"),
-        (t("Time spent", "Harcanan süre"), span(seconds), t(f"all players · {rng}", f"tüm oyuncular · {rng}"), "--accent"),
-        (t("Games", "Oyun"), num(tot["games"]), t(f"from {tot['ips']} IPs", f"{tot['ips']} IP'den"), "--accent"),
-        (t("Moves", "Hamle"), num(tot["moves"]), t("each one a request", "her biri ayrı istek"), "--accent"),
+         t("latest move under 3 min ago", "son hamlesi 3 dk içinde"), ""),
+        (t("Time spent", "Harcanan süre"), span(seconds), t(f"all players · {rng}", f"tüm oyuncular · {rng}"), ""),
+        (t("Games", "Oyun"), num(tot["games"]), t(f"from {tot['ips']} IPs", f"{tot['ips']} IP'den"), ""),
+        (t("Moves", "Hamle"), num(tot["moves"]), t("each one a request", "her biri ayrı istek"), ""),
         (t("Best score", "En iyi skor"), num(tot["best"]),
-         t(f"target {num(game.TARGET)} · {tot['near']} above 9,000", f"hedef {num(game.TARGET)} · 9.000 üstü {tot['near']} oyun"), "--sev-warning"),
+         t(f"target {num(game.TARGET)} · {tot['near']} above 9,000", f"hedef {num(game.TARGET)} · 9.000 üstü {tot['near']} oyun"), ""),
         (t("Text read (est.)", "Okunan metin (tahmin)"), "~" + num(d["sent"] // 4),
-         t("tokens, at least", "token, en az"), "--accent"),
+         t("tokens, at least", "token, en az"), ""),
     ]
-    kpi = '<div class="kpis">' + "".join(
-        f'<div class="kpi" style="--c:var({c})"><div class="k"><span class="dot" style="--c:var({c})"></span>{_e(k)}</div>'
-        f'<div class="v" style="font-size:{22 if len(str(v)) > 8 else 30}px">{_e(v)}</div><div class="s">{_e(sub)}</div></div>'
-        for k, v, sub, c in tiles) + "</div>"
+    kpi = kpi_strip(tiles)
 
     hosts = {n: (s["hosts"] or [""])[0] for n, s in sites.items()}
     links = "".join(
         f'<li><a href="https://{_e(hosts[s])}{_e(p)}" rel="noreferrer noopener" target="_blank" class="mono">{_e(hosts[s] + p)}</a></li>'
         for s, p in sorted(d["paths"].items()) if hosts.get(s))
     switch = (f"<div class='body rowact'>{toggle(ctx, 'game', on, {}, t('on', 'açık'), t('off', 'kapalı'))}"
-              f"<span class='muted' style='font-size:12px'>"
+              f"<span class='muted small'>"
               + _e(t("Block mode stays as it is: real pages still answer 403. Only the hidden sign-in answers a blocked client.",
                      "Engelleme aynen sürer: gerçek sayfalar yine 403 döner. Engellenen istemciye yalnızca gizli giriş sayfası yanıt verir.")
                    if on else
                    t("Off: the hidden path does not exist and no answer mentions it.",
                      "Kapalı: gizli adres yok ve hiçbir yanıtta geçmiyor.")) + "</span></div>"
-              + "<details><summary class='body muted' style='font-size:12px'>" + t("How it works", "Nasıl çalışır?")
+              + "<details class='more'><summary>" + t("How it works", "Nasıl çalışır?")
               + "</summary><p class='note'>" + t(
                   "Tools that get a 403 or follow a trap are told about an operator sign-in. It asks for 10,000 points in a "
                   "block puzzle; the server chooses the crates and never deals one that could reach the target. Opening "
@@ -191,10 +170,10 @@ def game_page(ctx: Ctx, d: dict[str, Any], on: bool, sites: dict[str, dict[str, 
 
     extra = {g["ip"]: ctx.now - g["last"] for g in playing}
     prow = "".join(
-        f"<tr><td>{link_ip(p['ip'])}<div class='muted mono' style='font-size:11px'>{_e(p['country'] or '')}</div></td>"
-        f"<td class='num' style='white-space:nowrap'><b>{_e(span(p['seconds'] + extra.get(p['ip'], 0)))}</b></td><td class='num'>{num(p['games'])}</td>"
-        f"<td class='num'>{num(p['moves'])}</td><td class='num'>{num(p['best'])}</td><td class='num' style='white-space:nowrap'>{_e(pace_text(p['pace']))}</td>"
-        f"<td class='muted' style='white-space:nowrap'>{_e(_ago(p['last'], ctx.now))}</td>"
+        f"<tr><td>{link_ip(p['ip'])}<div class='sub'>{_e(p['country'] or '')}</div></td>"
+        f"<td class='num nowrap'><b>{_e(span(p['seconds'] + extra.get(p['ip'], 0)))}</b></td><td class='num'>{num(p['games'])}</td>"
+        f"<td class='num'>{num(p['moves'])}</td><td class='num'>{num(p['best'])}</td><td class='num nowrap'>{_e(pace_text(p['pace']))}</td>"
+        f"<td class='muted nowrap'>{_e(_ago(p['last'], ctx.now))}</td>"
         f"<td><div class='ua' title='{_e(p['ua'])}'>{_e(p['ua'] or '')}</div></td></tr>" for p in d["players"])
     players = (table(["IP", t("Time", "Süre"), t("Games", "Oyun"), t("Moves", "Hamle"), t("Best", "En iyi"),
                       t("Per move", "Hamle başına"), t("Last", "Son"), "User-Agent"], prow) if prow else
@@ -202,16 +181,16 @@ def game_page(ctx: Ctx, d: dict[str, Any], on: bool, sites: dict[str, dict[str, 
     grow = "".join(
         f"<tr><td class='time'>{_e(_t(g['started'], '%d.%m %H:%M:%S'))}</td><td>{link_ip(g['ip'])}{tag_test(g)}</td>"
         f"<td class='num'>{num(g['score'])}</td><td class='num'>{num(g['moves'])}</td>"
-        f"<td class='num' style='white-space:nowrap'>{_e(span(g['last'] - g['started']))}</td><td>{_e(state_text(g, ctx.now))}</td>"
+        f"<td class='num nowrap'>{_e(span(g['last'] - g['started']))}</td><td>{_e(state_text(g, ctx.now))}</td>"
         f"<td><a class='ipl' href='/game?id={_e(g['id'])}'>{t('replay', 'izle')}</a></td></tr>" for g in d["recent"])
     recent = (table([t("Started", "Başladı"), "IP", t("Score", "Skor"), t("Moves", "Hamle"), t("Time", "Süre"),
                      t("State", "Durum"), ""], grow) if grow else
               _empty(t("No game yet.", "Henüz oyun yok.")))
-    body = f"""{CSS}{kpi}
+    body = f"""{kpi}
 <div class="grid">{_panel(t("Playing now", "Şu an oynayanlar"), live_cards(live, ctx.now), "c12", t("reloads every 5 s while someone plays", "biri oynarken 5 sn'de bir yenilenir"))}</div>
-<div class="grid top">{_panel(t("Score of every game", "Oyunların skoru"), score_chart(d["recent"]), "c8", t(f"last 200 games · {rng}", f"son 200 oyun · {rng}"))}{_panel(t("Game trap", "Oyun tuzağı"), switch, "c4", "")}</div>
-<div class="grid top">{_panel(t("Players", "Oyuncular"), players, "c12", t("by time spent", "harcadıkları süreye göre"))}</div>
-<div class="grid top">{_panel(t("Games", "Oyunlar"), recent, "c12", t("newest first", "en yenisi üstte"))}</div>"""
+<div class="grid">{_panel(t("Score of every game", "Oyunların skoru"), score_chart(d["recent"]), "c8", t(f"last 200 games · {rng}", f"son 200 oyun · {rng}"))}{_panel(t("Game trap", "Oyun tuzağı"), switch, "c4", "")}</div>
+<div class="grid">{_panel(t("Players", "Oyuncular"), players, "c12", t("by time spent", "harcadıkları süreye göre"))}</div>
+<div class="grid">{_panel(t("Games", "Oyunlar"), recent, "c12", t("newest first", "en yenisi üstte"))}</div>"""
     return shell(ctx, "game", t("Game trap", "Oyun tuzağı"),
                  t("Attack agents spend their time on a sign-in that can not be passed",
                    "Saldırı ajanları, geçilmesi mümkün olmayan bir girişte vakit harcar"),
@@ -229,13 +208,14 @@ def one_game(ctx: Ctx, g: dict[str, Any], step: int | None) -> str:
         if target < 0 or target > n or target == at:
             return f'<span class="btn small" aria-disabled="true">{label}</span>'
         return f'<a class="btn small" href="/game?{_e(urlencode({"id": g["id"], "step": target}))}">{label}</a>'
-    steps = (go(0, "⏮") + go(max(at - 10, 0), "−10") + go(at - 1, "−1") + go(at + 1, "+1") + go(min(at + 10, n), "+10") + go(n, "⏭"))
+    steps = (go(0, t("First", "İlk")) + go(max(at - 10, 0), "−10") + go(at - 1, "−1") + go(at + 1, "+1") + go(min(at + 10, n), "+10") + go(n, t("Last", "Son")))
     if active and not follow:
         steps += f'<a class="btn small primary" href="/game?id={_e(g["id"])}">{t("Follow live", "Canlı izle")}</a>'
     move = ""
     if at:
         shape, turn, row, col, gap = g["log"][at - 1]
-        move = t(f"row {row}, column {col}, {turn} turns, after {gap} s", f"satır {row}, sütun {col}, {turn} dönüş, {str(gap).replace(".", ",")} sn sonra")
+        wait = str(gap).replace(".", ",")
+        move = t(f"row {row}, column {col}, {turn} turns, after {gap} s", f"satır {row}, sütun {col}, {turn} dönüş, {wait} sn sonra")
     end = ctx.now if active else g["last"]
     dl = [(t("Client", "İstemci"), link_ip(g["ip"]) + f' <span class="muted mono">{_e(g["country"] or "")}</span>{tag_test(g)}'),
           (t("State", "Durum"), _e(state_text(g, ctx.now))), ("Site", _e(g["site"])),
@@ -244,9 +224,9 @@ def one_game(ctx: Ctx, g: dict[str, Any], step: int | None) -> str:
           (t("Score at the end", "Son skor"), f'{num(g["score"])} / {num(game.TARGET)}'),
           (t("Per move", "Hamle başına"), _e(pace_text(g["pace"]))),
           (t("This move", "Bu hamle"), _e(move or "—")),
-          ("User-Agent", f'<span class="ua" style="max-width:none">{_e(g["ua"] or "")}</span>')]
+          ("User-Agent", f'<span class="ua full">{_e(g["ua"] or "")}</span>')]
     kv = '<dl class="kv">' + "".join(f"<dt>{k}</dt><dd>{v}</dd>" for k, v in dl) + "</dl>"
     inner = (f'<div class="replay"><div>{yard(board)}<div class="steps">{steps}</div>'
              f'<p class="num" style="margin:12px 0 6px">{_e(t(f"move {at} of {n} · {num(score)} points", f"hamle {at}/{n} · {num(score)} puan"))}</p>{bar(score)}</div>{kv}</div>')
-    body = f'{CSS}<div class="grid">{_panel(t("Replay", "Oyun kaydı"), inner, "c12", g["id"])}</div><p><a class="ipl" href="/game">← {t("all games", "tüm oyunlar")}</a></p>'
+    body = f'<div class="grid">{_panel(t("Replay", "Oyun kaydı"), inner, "c12", g["id"])}</div><p><a class="ipl" href="/game">{t("Back to all games", "Tüm oyunlara dön")}</a></p>'
     return shell(ctx, "game", t("One game", "Tek oyun"), g["ip"], body, ranges_on=False, refresh=5 if active and follow else 0)

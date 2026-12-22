@@ -201,9 +201,62 @@ class Pieces(unittest.TestCase):
         from agentmirage.i18n import set_lang
         set_lang("en")
         html = pages.country_table([{"country": "SG", "clients": 3, "events": 4, "refused": 2},
-                                    {"country": "XK", "clients": 1, "events": 1, "refused": 0}])
+                                    {"country": "ZZ", "clients": 1, "events": 1, "refused": 0}])
         self.assertIn("Singapore", html)
-        self.assertEqual(html.count(">XK<"), 1)
+        self.assertEqual(html.count(">ZZ<"), 1)
+
+    def test_the_map_shows_one_dot_per_client_by_worst_level(self):
+        from agentmirage import pages
+        from agentmirage.i18n import set_lang
+        set_lang("en")
+        row = {"clients": 6, "events": 9, "refused": 1, "block": 3, "suspect": 1, "watch": 0, "none": 2}
+        svg = pages.world_map([dict(row, country="US"), dict(row, country="SG"), dict(row, country="??")])
+        self.assertIn("United States of America: 6 clients, 9 events (critical 3, high 1, low 2)", svg)
+        self.assertIn("Not on the map: ?? (6).", svg)
+
+        def dots(var):
+            return sum(p.count("M") for p in re.findall(r'<path class="hit" d="([^"]*)" style="stroke:var\(--sev-' + var, svg))
+        self.assertEqual([dots(v) for v in ("critical", "serious", "warning", "low")], [4, 1, 0, 2])    # Singapore has one dot
+        self.assertEqual(svg, pages.world_map([dict(row, country="US"), dict(row, country="SG"), dict(row, country="??")]))
+        shares = pages.share_out({"block": 1, "suspect": 90, "watch": 0, "none": 909}, 10)
+        self.assertEqual(shares["block"], 1)
+        self.assertLessEqual(sum(shares.values()), 10)
+
+    def test_the_overview_shows_a_trapped_request_as_trapped(self):
+        import tempfile
+        import time
+        from agentmirage import pages, store
+        from agentmirage.i18n import set_lang
+        set_lang("en")
+        with tempfile.TemporaryDirectory() as d:
+            st = store.Store(os.path.join(d, "a.sqlite3"))
+            st.record({"site": "a", "ip": "192.0.2.1", "t": time.time(), "method": "GET", "path": "/", "status": 200,
+                       "ua": "x", "family": "other"},
+                      {"hits": [store.TRAP_HITS[0]], "scored": [store.TRAP_HITS[0]], "points": 100, "level": "block",
+                       "category": "ai_agent", "frameworks": []})
+            db = store.connect(os.path.join(d, "a.sqlite3"), readonly=True)
+            recent = store.summary(db, 24)["recent"]
+            db.close()
+            st.close()
+        ctx = pages.Ctx(path="/", query={}, token="t", mode="block", now=time.time())
+        self.assertIn("<span class='res trap'>Trapped</span>", pages.feed(ctx, recent, brief=True))
+
+    def test_countries_count_each_client_once_at_its_worst_level(self):
+        import tempfile
+        import time
+        from agentmirage import store
+        with tempfile.TemporaryDirectory() as d:
+            st = store.Store(os.path.join(d, "a.sqlite3"))
+            base = {"hits": ["x"], "scored": ["x"], "points": 1, "category": "bot", "frameworks": []}
+            for ip, level, status in (("192.0.2.1", "none", 200), ("192.0.2.1", "block", 403), ("192.0.2.2", "watch", 200)):
+                st.record({"site": "a", "ip": ip, "t": time.time(), "method": "GET", "path": "/", "status": status,
+                           "ua": "x", "family": "other", "country": "DE"}, dict(base, level=level))
+            db = store.connect(os.path.join(d, "a.sqlite3"), readonly=True)
+            got = store.countries(db, 24)
+            db.close()
+            st.close()
+        self.assertEqual(got, [{"country": "DE", "clients": 2, "events": 3, "refused": 1, "block": 1, "suspect": 0,
+                                "watch": 1, "none": 0}])
 
 
 if __name__ == "__main__":
@@ -401,12 +454,17 @@ class LogSearchAndSyslogSettings(Console):
         self.assertEqual(r_wh_off.status, 303)
         self.assertEqual(self.stored()["webhook"]["url"], "")
 
-        # Knowledge base renders all playbooks and category filters
+        # Knowledge base: the introduction links every guide, a guide shows the steps with this console's address
         kb = await (await self.get("/kb")).text()
         self.assertIn("FortiGate", kb)
         self.assertIn("Cloudflare WAF", kb)
         self.assertIn("Wazuh", kb)
         self.assertIn(f"http://{HOST}/feed/blocked-v4.txt", kb)
-        kb_fw = await (await self.get("/kb?cat=firewall")).text()
-        self.assertIn("FortiGate", kb_fw)
-        self.assertNotIn("Cloudflare WAF", kb_fw)
+        guides = set(re.findall(r'href="(/kb\?guide=\w+)"', kb))
+        self.assertGreaterEqual(len(guides), 9)
+        for href in guides:
+            page = await (await self.get(href)).text()
+            self.assertIn('<ol class="steps-l">', page, href)
+        forti = await (await self.get("/kb?guide=fortigate")).text()
+        self.assertIn(f"http://{HOST}/feed/blocked-v4.txt?token=YOUR_TOKEN", forti)
+        self.assertNotIn("<script", await (await self.get("/kb?guide=%3Cscript%3E")).text())

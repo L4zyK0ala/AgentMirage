@@ -313,12 +313,12 @@ def serve(out: Path, port: int) -> None:
 
 SHOTS = [   # file, path, window height
     ("game", "/game?hours=168", 1400),         # first: its live player is only "now" for a few minutes
-    ("overview", "/?hours=168", 1440),
+    ("overview", "/?hours=168", 1300),
     ("events", "/events?hours=168", 1000),
     ("clients", "/clients?hours=168", 1100),
     ("client", None, 900),
     ("settings", "/settings", 1280),
-    ("kb", "/kb", 1360),
+    ("kb", "/kb", 1130),
 ]
 
 

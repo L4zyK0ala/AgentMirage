@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import math
+import random
 import re
 from dataclasses import dataclass
 from functools import lru_cache
@@ -17,8 +18,6 @@ from typing import Any
 from urllib.parse import urlencode
 
 from .console import (
-    CSS,
-    LOGO,
     SEVERITY,
     _actors,
     _ago,
@@ -31,11 +30,13 @@ from .console import (
     _timeline,
     _watchlist,
     cat_label,
+    kpi_strip,
     ranges,
     sev_chip,
 )
-from . import env, store, tz_label
+from . import store, tz_label
 from .i18n import lang, t
+from .theme import CSS, LOGO
 
 WORLD = Path(__file__).parent / "data" / "world.json"
 LEVELS = ("block", "suspect", "watch", "none")
@@ -112,7 +113,7 @@ def nav_groups() -> list[tuple[str, list[tuple[str, str, str]]]]:
             ("events", "/events", t("Events & logs", "Olaylar ve loglar")),
             ("clients", "/clients", t("Clients", "İstemciler")),
         ]),
-        (t("WAF & Deception", "WAF ve Tuzak"), [
+        (t("Detection & traps", "Tespit ve tuzaklar"), [
             ("rules", "/rules", t("Rules", "Kurallar")),
             ("bots", "/bots", t("Bots & crawlers", "Botlar ve tarayıcılar")),
             ("proposals", "/proposals", t("Proposals", "Öneriler")),
@@ -127,148 +128,6 @@ def nav_groups() -> list[tuple[str, list[tuple[str, str, str]]]]:
 
 def nav() -> list[tuple[str, str, str]]:
     return [item for _, items in nav_groups() for item in items]
-
-
-SHELL_CSS = """
-.app{display:grid;grid-template-columns:252px minmax(0,1fr);min-height:100vh}
-.side{background:linear-gradient(180deg,var(--side),#0f172a);border-right:1px solid var(--side-line);padding:20px 14px;
-position:sticky;top:0;height:100vh;display:flex;flex-direction:column;gap:18px;overflow-y:auto;color:var(--side-text)}
-.side .brand{margin:0 4px 4px;padding-bottom:16px;border-bottom:1px solid var(--side-line)}
-.side .brand b{color:var(--side-bright)}
-.side .brand span{color:var(--side-muted)}
-.side nav{display:flex;flex-direction:column;gap:14px}
-.nav-grp{display:flex;flex-direction:column;gap:2px}
-.nav-lbl{font:600 10px/1 var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--side-muted);padding:0 12px 6px}
-.side nav a{display:flex;align-items:center;gap:11px;padding:9px 12px;border-radius:8px;color:var(--side-text);
-text-decoration:none;font:500 13px/1.2 var(--sans);transition:background .15s,color .15s}
-.side nav a:hover{background:rgba(255,255,255,.06);color:var(--side-bright)}
-.side nav a[aria-current]{background:rgba(56,189,248,.14);color:var(--side-bright);box-shadow:inset 3px 0 0 var(--accent-2);font-weight:600}
-.side nav svg{width:17px;height:17px;flex:none;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;opacity:.85}
-.side nav a[aria-current] svg{color:var(--accent-2);opacity:1}
-.side .foot{margin-top:auto;background:var(--side-2);border:1px solid var(--side-line);border-radius:8px;
-color:var(--side-muted);font-size:11px;padding:10px 12px;line-height:1.65}
-.side .foot .num{color:var(--side-text)}
-.main{min-width:0;padding:0 28px 40px}
-.head{display:flex;align-items:center;gap:14px 18px;padding:18px 0;border-bottom:1px solid var(--line);flex-wrap:wrap;margin-bottom:20px}
-.head h1{margin:0 auto 0 0;font:700 20px/1.2 var(--sans);letter-spacing:-.01em;color:var(--text)}
-.head h1 small{display:block;color:var(--muted);font:400 12.5px/1.4 var(--sans);margin-top:3px}
-.mode{position:relative}
-.mode summary{list-style:none;cursor:pointer}
-.mode summary::-webkit-details-marker{display:none}
-.mode .drop{position:absolute;right:0;top:calc(100% + 8px);z-index:5;width:340px;background:var(--panel);border:1px solid var(--line);
-border-radius:var(--radius);padding:16px;box-shadow:var(--shadow-lg)}
-.mode .drop p{margin:0 0 12px;color:var(--text-2);font-size:12.5px}
-.btn,.seg{font:600 12px/1 var(--sans);border-radius:7px;padding:8px 13px;border:1px solid var(--line-2);background:var(--panel-2);
-color:var(--text);cursor:pointer;white-space:nowrap;transition:border-color .15s,background .15s,color .15s;text-decoration:none;display:inline-flex;align-items:center;gap:6px}
-.btn:hover,.seg:hover{border-color:var(--accent);color:var(--accent-2);background:#1c2333}
-.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff;box-shadow:0 0 12px rgba(59,130,246,.28)}
-.btn.primary:hover{background:#2563eb;border-color:#2563eb;color:#fff}
-.btn.danger{border-color:color-mix(in srgb,var(--sev-critical) 55%,transparent);background:color-mix(in srgb,var(--sev-critical) 14%,var(--panel));color:#fca5a5}
-.btn.danger:hover{background:var(--sev-critical);border-color:var(--sev-critical);color:#fff}
-.btn.small{padding:5px 10px;font-size:11.5px}
-.act{display:inline-flex;gap:6px;align-items:center;margin:0}
-.segs{display:inline-flex;border:1px solid var(--line-2);border-radius:7px;overflow:hidden;background:#0d1017}
-.segs .act{display:flex}
-.seg{border:0;border-radius:0;background:transparent;color:var(--muted);padding:7px 11px}
-.res{display:inline-flex;align-items:center;gap:5px;font:700 11px/1 var(--sans);padding:5px 9px;border-radius:6px;white-space:nowrap;
-border:1px solid var(--line-2);background:var(--panel-2);color:var(--text-2)}
-.res.refused{background:color-mix(in srgb,var(--sev-critical) 18%,transparent);border-color:color-mix(in srgb,var(--sev-critical) 45%,transparent);color:#fca5a5}
-.res.trap{border-color:color-mix(in srgb,var(--accent) 45%,transparent);background:var(--accent-dim);color:var(--accent-2)}
-.seg.on{background:var(--accent-dim);color:var(--accent-2);display:inline-flex;align-items:center}
-.segs.warn .seg.on{background:color-mix(in srgb,var(--sev-critical) 20%,transparent);color:#fca5a5}
-input[type=text],input[type=search],input[type=number],select{font:12.5px var(--mono);background:#0d1017;color:var(--text);
-border:1px solid var(--line-2);border-radius:7px;padding:7px 10px;transition:border-color .15s,box-shadow .15s}
-input[type=text]:focus,input[type=search]:focus,input[type=number]:focus,select:focus,.btn:focus-visible,.seg:focus-visible,a:focus-visible{
-outline:none;border-color:var(--accent);box-shadow:0 0 0 3px rgba(59,130,246,.22)}
-.flash{margin:0 0 16px;padding:11px 15px;border-radius:var(--radius);border:1px solid color-mix(in srgb,var(--sev-good) 45%,transparent);
-background:color-mix(in srgb,var(--sev-good) 12%,var(--panel));font-size:13px;color:#bbf7d0}
-.flash.err{border-color:color-mix(in srgb,var(--sev-critical) 50%,transparent);background:color-mix(in srgb,var(--sev-critical) 14%,var(--panel));color:#fecaca}
-.ipl{color:var(--accent-2);text-decoration:none;font-weight:500}
-.ipl:hover{text-decoration:underline}
-.kv{display:grid;grid-template-columns:160px 1fr;gap:8px 16px;font-size:13px}
-.kv dt{color:var(--muted)}
-.kv dd{margin:0;min-width:0;word-break:break-word}
-/* Log explorer search & quick filters */
-.searchbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:14px 16px 10px;background:#131720;border-bottom:1px solid var(--line)}
-.searchbar .q{flex:1 1 280px;font:13px var(--sans);padding:8px 12px;background:#0b0e14}
-.filters{display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:10px 16px 12px;border-bottom:1px solid var(--line);background:var(--panel)}
-.qchips{display:flex;gap:6px;flex-wrap:wrap;align-items:center;padding:9px 16px;border-bottom:1px solid var(--line);background:var(--panel);font-size:11.5px}
-.qchip{display:inline-flex;align-items:center;gap:5px;padding:4px 10px;border-radius:999px;border:1px solid var(--line-2);
-background:var(--panel-2);color:var(--text-2);text-decoration:none;font:500 11.5px/1.2 var(--sans);transition:all .15s}
-.qchip:hover{border-color:var(--accent);color:var(--accent-2);background:var(--accent-dim)}
-.qchip.on{background:var(--accent);border-color:var(--accent);color:#fff}
-.qchips .spacer{margin-left:auto;display:flex;gap:6px}
-.pager{display:flex;gap:10px;align-items:center;justify-content:flex-end;padding:11px 16px;color:var(--muted);font-size:12px;border-top:1px solid var(--line);background:#131720}
-.pager a{color:var(--accent-2);text-decoration:none;font-weight:600}
-.pager a:hover{text-decoration:underline}
-.feed .path{max-width:520px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;word-break:normal}
-.rowact{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
-.grid.top{align-items:start}
-input[type=text],input[type=search]{max-width:100%;min-width:0}
-.act{flex-wrap:wrap}
-.chip{display:inline-flex;align-items:center;gap:6px;font:600 11px/1 var(--mono);padding:4px 9px;border-radius:6px;
-background:var(--panel-2);border:1px solid var(--line-2);color:var(--text-2);white-space:nowrap}
-.chip.on{border-color:color-mix(in srgb,var(--sev-good) 45%,transparent);background:color-mix(in srgb,var(--sev-good) 14%,transparent);color:#86efac}
-.chip.off{border-color:color-mix(in srgb,var(--sev-critical) 45%,transparent);background:color-mix(in srgb,var(--sev-critical) 14%,transparent);color:#fca5a5}
-.note{color:var(--muted);font-size:12px;margin:0;padding:12px 16px}
-.stack{display:grid;gap:14px;align-content:start}
-.form-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;align-items:end}
-.field label{display:block;font:600 10.5px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin-bottom:5px}
-.field input,.field select{width:100%}
-/* Threat detection zero-JS collapsible alert cards (Obsidian SOC sidebar) */
-.td-list{display:flex;flex-direction:column;gap:8px;padding:12px}
-.td-item{background:var(--panel-2);border:1px solid var(--line);border-radius:9px;overflow:hidden;transition:border-color .15s}
-.td-item[open]{border-color:var(--line-2);background:#181e2a}
-.td-item summary{list-style:none;cursor:pointer;padding:11px 13px;display:flex;align-items:center;gap:10px}
-.td-item summary::-webkit-details-marker{display:none}
-.td-item summary .td-t{font:600 12.5px/1.25 var(--sans);color:var(--text);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.td-item summary .td-sub{display:block;font:400 11px/1.3 var(--mono);color:var(--muted);margin-top:2px}
-.td-item summary::after{content:"›";color:var(--muted);font:700 16px/1 var(--sans);transition:transform .15s}
-.td-item[open] summary::after{transform:rotate(90deg);color:var(--accent-2)}
-.td-det{padding:0 13px 12px;border-top:1px solid var(--line);padding-top:10px;font-size:12px;color:var(--text-2);display:grid;gap:6px}
-.td-det .td-meta{display:flex;justify-content:space-between;gap:8px;font-family:var(--mono);font-size:11.5px}
-.td-det .btn{justify-content:center;width:100%;margin-top:4px}
-/* world map + live attack arcs (dark obsidian dotted cyber map, pure CSS/SVG, zero JS) */
-.map{padding:12px 16px 14px}
-.map svg{display:block;width:100%;height:auto;background:#0b0e14;border:1px solid var(--line);border-radius:9px}
-.map path.land{stroke:#1d2433;stroke-width:.6;fill:var(--f,#1b2230);transition:fill .15s}
-.map path.land:hover{stroke:#60a5fa;stroke-width:1}
-.map .arc-bg{fill:none;stroke-width:1.4;opacity:.26}
-.map .arc{fill:none;stroke-width:2.1;stroke-linecap:round;stroke-dasharray:7 14;animation:arcflow 2.3s linear infinite}
-@keyframes arcflow{from{stroke-dashoffset:42}to{stroke-dashoffset:0}}
-.map .beacon-ring{fill:none;stroke-width:1.6;opacity:.85;transform-box:fill-box;transform-origin:center;animation:beacon 2.2s ease-out infinite}
-@keyframes beacon{0%{transform:scale(.6);opacity:.95}100%{transform:scale(2.5);opacity:0}}
-.map .hub-ring{fill:none;stroke:#38bdf8;stroke-width:1.8;transform-box:fill-box;transform-origin:center;animation:beacon 2.6s ease-out infinite}
-@media (prefers-reduced-motion:reduce){.map .arc,.map .beacon-ring,.map .hub-ring{animation:none}}
-.map .lg{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px;color:var(--muted);font-size:11px}
-.map .lg i{display:inline-block;width:22px;height:9px;border-radius:3px;background:var(--f)}
-.tbl-countries td{padding:7px 12px}
-/* Balanced panel heights & internal scrollboxes on Overview */
-.scroll.box.sm{max-height:175px}
-.scroll.box.md{max-height:365px}
-.panel.stretch{display:flex;flex-direction:column}
-.panel.stretch>.body{flex:1;display:flex;flex-direction:column;justify-content:center}
-.grid.eq{align-items:stretch}
-.grid.eq>.stack{display:flex;flex-direction:column;gap:14px}
-.grid.eq>.stack>.panel:last-child{flex:1}
-/* Knowledge base */
-.kb-list{display:grid;gap:16px}
-.kb-body{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(300px,.95fr);gap:20px;padding:16px;align-items:start}
-.kb-sum{margin:0 0 10px;color:var(--text-2);font-size:13.5px}
-.kb-steps{margin:0 0 12px;padding-left:20px;color:var(--text);font-size:13px;display:grid;gap:6px}
-.kb-code{margin:0;padding:11px 13px;border-radius:8px;background:#0f172a;color:#e2e8f0;font:12px/1.55 var(--mono);overflow-x:auto;border:1px solid #1e293b}
-.kb-svg{display:block;width:100%;height:auto;border-radius:8px;box-shadow:var(--shadow)}
-.kb-badge{display:inline-flex;align-items:center;padding:3px 8px;border-radius:999px;font:700 10px/1 var(--mono);letter-spacing:.08em}
-.kb-badge.ok{background:color-mix(in srgb,var(--sev-good) 14%,var(--panel));color:var(--sev-good);border:1px solid color-mix(in srgb,var(--sev-good) 40%,transparent)}
-.kb-badge.info{background:var(--accent-dim);color:var(--accent);border:1px solid color-mix(in srgb,var(--accent) 40%,transparent)}
-.kb-badge.warn{background:color-mix(in srgb,var(--sev-warning) 14%,var(--panel));color:var(--sev-warning);border:1px solid color-mix(in srgb,var(--sev-warning) 40%,transparent)}
-.kb-badge.crit{background:color-mix(in srgb,var(--sev-critical) 12%,var(--panel));color:var(--sev-critical);border:1px solid color-mix(in srgb,var(--sev-critical) 40%,transparent)}
-@media (max-width:1000px){.kb-body{grid-template-columns:1fr}}
-@media (max-width:1000px){.app{grid-template-columns:1fr}.side{position:static;height:auto;padding:14px}
-.side .brand{padding-bottom:10px;margin-bottom:0}.side nav{flex-direction:row;overflow-x:auto;gap:6px}
-.nav-grp{flex-direction:row;align-items:center}.nav-lbl{display:none}
-.side .foot{display:none}.main{padding:0 16px 32px}.kv{grid-template-columns:1fr}}
-"""
 
 
 def shell(ctx: Ctx, active: str, title: str, subtitle: str, body: str, *, ranges_on: bool = True,
@@ -292,14 +151,14 @@ def shell(ctx: Ctx, active: str, title: str, subtitle: str, body: str, *, ranges
         err = ctx.flash.startswith("!")
         flash = f'<div class="flash{" err" if err else ""}" role="status">{_e(ctx.flash.lstrip("!"))}</div>'
     fresh = ctx.sensor_last and ctx.now - ctx.sensor_last < 3600
-    sensor = (f'<span class="dot" style="--c:var({"--sev-good" if fresh else "--sev-low"});display:inline-block;'
-              f'margin-right:6px"></span>{t("last event", "son olay")} {_e(_ago(ctx.sensor_last, ctx.now))}')
+    sensor = (f'<span class="dot" style="--c:var({"--sev-good" if fresh else "--sev-low"})"></span>'
+              f'{t("Last event", "Son olay")}: {_e(_ago(ctx.sensor_last, ctx.now))}')
     meta = f'<meta http-equiv="refresh" content="{int(refresh)}">' if refresh else ""
     return f"""<!doctype html><html lang="{lang()}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">{meta}
-<title>{_e(title)} · AgentMirage</title><style>{CSS}{SHELL_CSS}</style></head><body><div class="app">
+<title>{_e(title)} · AgentMirage</title><style>{CSS}</style></head><body><div class="app">
 <aside class="side">
-  <div class="brand">{LOGO}<div><b>AGENT<span class="m">MIRAGE</span></b><span>{t("AI Web Application Firewall", "YZ Web Uygulama Güvenlik Duvarı")}</span></div></div>
+  <div class="brand">{LOGO}<div><b>AgentMirage</b><span>{t("AI Sensor", "YZ Sensörü")}</span></div></div>
   <nav aria-label="{t("Console", "Konsol")}">{nav_html}</nav>
   <div class="foot">{sensor}<br>{t(f"Time ({tz_label()})", f"Saat ({tz_label() if tz_label() != 'UTC+3' else 'TRT'})")}: <span class="num">{_t(ctx.now, '%d.%m %H:%M')}</span></div>
 </aside>
@@ -313,8 +172,8 @@ def shell(ctx: Ctx, active: str, title: str, subtitle: str, body: str, *, ranges
 
 def mode_box(ctx: Ctx) -> str:
     blocking = ctx.mode == "block"
-    pill = (f'<span class="pill"><span class="dot pulse" style="--c:var({"--sev-good" if blocking else "--sev-warning"})"></span>'
-            f'{t("BLOCKING ON", "ENGELLEME AKTİF") if blocking else t("OBSERVE MODE", "İZLEME MODU")} ▾</span>')
+    pill = (f'<span class="dot" style="--c:var({"--sev-good" if blocking else "--sev-warning"})"></span>'
+            f'{t("Blocking", "Engelleme açık") if blocking else t("Observing only", "Yalnız izleme")}')
     if blocking:
         text = t("Observe mode scores and records every request but refuses none. Clients at the block level get "
                  "through again.", "İzleme modunda istekler puanlanır ve kaydedilir ama hiçbiri reddedilmez. Engel "
@@ -337,10 +196,8 @@ def world() -> dict[str, Any]:
     return json.loads(WORLD.read_text(encoding="utf-8"))
 
 
-# Dark-mode electric sapphire scale for scored countries on the obsidian cyber map.
-MAP_STEPS = ("#172e4f", "#1d4ed8", "#2563eb", "#3b82f6", "#60a5fa")
-MAP_BINS = (1, 3, 6, 11, 26)          # lower bounds: 1–2, 3–5, 6–10, 11–25, 26+
-_PAIR_RE = re.compile(r"(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)")
+_RING_RE = re.compile(r"(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)")
+DOT = 7.0                             # distance between two dots of the map, in map units
 # Coordinates on the 1000x430 Natural Earth projection for small countries omitted from 110m polygons.
 SMALL_COORDS: dict[str, tuple[float, float]] = {
     "SG": (788.0, 272.0), "HK": (815.0, 204.0), "MO": (813.0, 205.0),
@@ -349,106 +206,90 @@ SMALL_COORDS: dict[str, tuple[float, float]] = {
 
 
 @lru_cache(maxsize=1)
-def _centroids() -> dict[str, tuple[float, float]]:
-    """Mainland centroid (x, y) per ISO country code from world.json's largest polygon."""
-    out = dict(SMALL_COORDS)
+def _dots() -> dict[str, list[tuple[float, float]]]:
+    """The land as a grid of dots, per ISO country code; every country has at least one."""
+    out: dict[str, list[tuple[float, float]]] = {}
+    row_h = DOT * math.sqrt(3) / 2
     for c in world()["countries"]:
-        parts = [p for p in c["d"].split("M") if p.strip()]
-        best_pts: list[tuple[float, float]] = []
-        for part in parts:
-            pts = [(float(x), float(y)) for x, y in _PAIR_RE.findall(part)]
-            if len(pts) > len(best_pts):
-                best_pts = pts
-        if best_pts:
-            xs = [p[0] for p in best_pts]
-            ys = [p[1] for p in best_pts]
-            out[c["c"]] = ((min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2)
+        rings = [[(float(x), float(y)) for x, y in _RING_RE.findall(part)] for part in c["d"].split("M") if part.strip()]
+        rings = [r for r in rings if len(r) > 2]
+        pts: list[tuple[float, float]] = []
+        ys = [y for r in rings for _, y in r]
+        for j in range(math.ceil(min(ys) / row_h), math.floor(max(ys) / row_h) + 1):
+            y, shift = j * row_h, DOT / 2 * (j % 2)
+            cross = sorted(x1 + (y - y1) * (x2 - x1) / (y2 - y1) for r in rings
+                           for (x1, y1), (x2, y2) in zip(r, r[1:] + r[:1]) if (y1 <= y) != (y2 <= y))
+            for left, right in zip(cross[::2], cross[1::2]):      # even-odd rule: inside between each pair
+                pts += [(i * DOT + shift, y) for i in range(math.ceil((left - shift) / DOT), math.floor((right - shift) / DOT) + 1)]
+        if not pts:
+            big = max(rings, key=len)
+            xs, ys = [p[0] for p in big], [p[1] for p in big]
+            pts = [((min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2)]
+        out[c["c"]] = out.get(c["c"], []) + pts
+    return {**{code: [xy] for code, xy in SMALL_COORDS.items()}, **out}
+
+
+def _path(points: list[tuple[float, float]]) -> str:
+    return "".join(f"M{x:.1f} {y:.1f}h0" for x, y in points)      # a zero-length line with round caps is a dot
+
+
+@lru_cache(maxsize=1)
+def _land() -> str:
+    return _path([p for code, pts in _dots().items() if code not in SMALL_COORDS for p in pts])
+
+
+def share_out(counts: dict[str, int], room: int) -> dict[str, int]:
+    """How many dots each level gets: one per client, scaled down when the country has fewer dots than clients.
+    The worst level present always keeps a dot."""
+    total = sum(counts.values())
+    if total <= room:
+        return counts
+    out, left = {}, room
+    for level in LEVELS:                  # worst first
+        n = counts.get(level, 0)
+        out[level] = min(left, max(1, round(room * n / total))) if n else 0
+        left -= out[level]
     return out
 
 
-def map_fill(n: int) -> str | None:
-    if n <= 0:
-        return None
-    step = max(i for i, lo in enumerate(MAP_BINS) if n >= lo)
-    return MAP_STEPS[step]
-
-
-def world_map(rows: list[dict[str, Any]], recent: list[dict[str, Any]] | None = None,
-              now: float | None = None) -> str:
-    w = world()
+def world_map(rows: list[dict[str, Any]]) -> str:
+    """A dot map: grey land, and one coloured dot per client in its country, by the worst level it reached."""
+    w, dots = world(), _dots()
     by = {r["country"]: r for r in rows}
-    tr = lang() == "tr"
-    paths = []
-    for c in w["countries"]:
-        r = by.get(c["c"])
-        n = r["clients"] if r else 0
-        fill = map_fill(n)
-        name = c["tr"] if tr else c["n"]
-        tip = name + (t(f" · {n} clients · {r['events']} events", f" · {n} istemci · {r['events']} olay") if r else
-                      t(" · none", " · yok"))
-        style = f' style="--f:{fill}"' if fill else ""
-        paths.append(f'<path class="land" d="{c["d"]}"{style}><title>{_e(tip)}</title></path>')
+    marks: dict[str, list[tuple[float, float]]] = {lv: [] for lv in LEVELS}
+    areas = []
 
-    # Live animated attack arcs from recent attacking countries to the shield location (pure SVG/CSS).
-    pts = _centroids()
-    home_code = (env("MAP_HOME", "TR") or "TR").upper()
-    hx, hy = pts.get(home_code, (585.0, 145.0))
-    sev_color = {"block": "#dc2626", "suspect": "#ea580c", "watch": "#d97706", "none": "#0284c7"}
-    live_by_cc: dict[str, dict[str, Any]] = {}
-    for ev in recent or []:
-        cc = (ev.get("country") or "").upper()
-        if not cc or cc not in pts or cc in live_by_cc:
+    def tip(name: str, r: dict[str, Any]) -> str:
+        lv = ", ".join(f"{SEVERITY[k]['label'].lower()} {r[k]}" for k in LEVELS if r.get(k))
+        return t(f"{name}: {r['clients']} clients, {r['events']} events", f"{name}: {r['clients']} istemci, {r['events']} olay") + (
+            f" ({lv})" if lv else "")
+    for code, r in by.items():
+        pts = dots.get(code)
+        if not pts:
             continue
-        live_by_cc[cc] = ev
-        if len(live_by_cc) >= 12:
-            break
-
-    overlays: list[str] = []
-    for i, (cc, ev) in enumerate(live_by_cc.items()):
-        ox, oy = pts[cc]
-        col = sev_color.get(ev.get("level") or "none", "#dc2626")
-        tip = f"{ev.get('ip', '')} ({cc}) → {ev.get('site', '')} · {ev.get('level', '')}"
-        if cc != home_code:
-            mx = (ox + hx) / 2
-            dist = math.hypot(hx - ox, hy - oy)
-            my = min(oy, hy) - min(95.0, max(24.0, dist * 0.24))
-            d_arc = f"M{ox:.1f},{oy:.1f} Q{mx:.1f},{my:.1f} {hx:.1f},{hy:.1f}"
-            delay = f"{(i * 0.22):.2f}s"
-            overlays.append(
-                f'<path class="arc-bg" d="{d_arc}" stroke="{col}"/>'
-                f'<path class="arc" d="{d_arc}" stroke="{col}" style="animation-delay:{delay}"><title>{_e(tip)}</title></path>'
-            )
-        overlays.append(
-            f'<circle class="beacon-ring" cx="{ox:.1f}" cy="{oy:.1f}" r="5.5" stroke="{col}" style="animation-delay:{(i * 0.25):.2f}s"/>'
-            f'<circle cx="{ox:.1f}" cy="{oy:.1f}" r="3.4" fill="{col}" stroke="#fff" stroke-width="1"><title>{_e(tip)}</title></circle>'
-        )
-    if live_by_cc:
-        overlays.append(
-            f'<circle class="hub-ring" cx="{hx:.1f}" cy="{hy:.1f}" r="7"/>'
-            f'<circle cx="{hx:.1f}" cy="{hy:.1f}" r="4.5" fill="#0284c7" stroke="#fff" stroke-width="1.4">'
-            f'<title>{_e(t(f"AgentMirage Shield ({home_code})", f"AgentMirage Kalkanı ({home_code})"))}</title></circle>'
-        )
-
-    labels = ["1–2", "3–5", "6–10", "11–25", "26+"]
-    legend = "".join(f'<span><i style="--f:{col}"></i> {lab}</span>' for col, lab in zip(MAP_STEPS, labels))
-    live_note = (
-        f'<span class="chip on" style="margin-left:auto;font-size:10px;padding:3px 8px">'
-        f'<span class="dot pulse" style="--c:var(--sev-critical);width:6px;height:6px"></span>'
-        f'{_e(t(f"{len(live_by_cc)} live attack vectors → {home_code}", f"{len(live_by_cc)} canlı saldırı hattı → {home_code}"))}</span>'
-        if live_by_cc else ""
-    )
-    unmapped = [r for r in rows if r["country"] not in {c["c"] for c in w["countries"]}]
+        got = share_out({lv: r.get(lv) or 0 for lv in LEVELS}, len(pts))
+        # A fixed shuffle spreads the dots over the country and keeps them in place from one reload to the next.
+        spots = iter(random.Random(code).sample(pts, len(pts)))
+        for lv in LEVELS:
+            marks[lv] += [next(spots) for _ in range(got.get(lv, 0))]
+        if code in SMALL_COORDS:
+            x, y = pts[0]
+            areas.append(f'<circle class="area" cx="{x}" cy="{y}" r="9"><title>{_e(tip(country_name(code), r))}</title></circle>')
+    for c in w["countries"]:
+        if c["c"] in by:
+            areas.insert(0, f'<path class="area" d="{c["d"]}"><title>{_e(tip(country_name(c["c"]), by[c["c"]]))}</title></path>')
+    coloured = "".join(f'<path class="hit" d="{_path(marks[lv])}" style="stroke:var({SEVERITY[lv]["var"]})"/>' for lv in reversed(LEVELS) if marks[lv])
+    legend = "".join(f'<span><i class="round" style="--c:var({SEVERITY[lv]["var"]})"></i>{SEVERITY[lv]["label"]}</span>' for lv in LEVELS)
+    missing = [r for r in rows if r["country"] not in dots]
     extra = ""
-    if unmapped:
-        extra = " · " + t("not on the map: ", "haritada yok: ") + ", ".join(
-            f'{_e(r["country"])} ({r["clients"]})' for r in unmapped[:6])
-    return (f'<div class="map"><svg viewBox="0 0 {w["width"]:g} {w["height"]:g}" role="img" '
-            f'aria-label="{_e(t("Clients by country", "Ülkelere göre istemciler"))}">'
-            f'<defs><pattern id="am-dots" width="6" height="6" patternUnits="userSpaceOnUse">'
-            f'<circle cx="2" cy="2" r="1.15" fill="rgba(148,163,184,0.16)"/></pattern></defs>'
-            f'<rect width="100%" height="100%" fill="url(#am-dots)"/>'
-            f'{"".join(paths)}<g class="live-arcs">{"".join(overlays)}</g></svg>'
-            f'<div class="lg">{t("Clients:", "İstemci:")} {legend}<span>{extra}</span>{live_note}</div></div>')
+    if missing:
+        extra = t(" Not on the map: ", " Haritada yok: ") + ", ".join(f'{r["country"]} ({r["clients"]})' for r in missing[:6]) + "."
+    note = t("One dot is one client, placed at random inside its country; small countries show fewer.",
+             "Her nokta bir istemci; ülke içindeki yeri rastgeledir, küçük ülkelerde daha az nokta görünür.") + extra
+    return (f'<div class="map"><svg viewBox="55 4 900 374" role="img" '
+            f'aria-label="{_e(t("Clients by country and severity", "Ülkeye ve önem düzeyine göre istemciler"))}">'
+            f'<path class="land" d="{_land()}"/>{coloured}{"".join(areas)}</svg>'
+            f'<div><div class="legend">{legend}</div><div class="sub">{_e(note)}</div></div></div>')
 
 
 # Too small for the 110m map, but common in traffic: named in the table all the same.
@@ -462,40 +303,47 @@ SMALL_COUNTRIES = {
 }
 
 
+@lru_cache(maxsize=2)
+def _names(tr: bool) -> dict[str, str]:
+    names = {c["c"]: c["tr" if tr else "n"] for c in world()["countries"]}
+    names.update({code: pair[1 if tr else 0] for code, pair in SMALL_COUNTRIES.items()})
+    return names
+
+
+def country_name(code: str) -> str:
+    return _names(lang() == "tr").get(code, code)
+
+
 def country_table(rows: list[dict[str, Any]], limit: int = 10) -> str:
     if not rows:
         return _empty(t("No country data.", "Ülke bilgisi yok."))
-    names = {c["c"]: (c["tr"] if lang() == "tr" else c["n"]) for c in world()["countries"]}
-    names.update({c: (tr if lang() == "tr" else en) for c, (en, tr) in SMALL_COUNTRIES.items()})
 
-    def cell(code: str) -> str:
-        link = f'<a class="ipl" href="/events?{urlencode({"country": code})}">'
-        if code in names:
-            return f'{link}{_e(names[code])}</a> <span class="muted mono">{_e(code)}</span>'
-        return f'{link}<span class="mono">{_e(code)}</span></a>'      # unknown name: the code once, not twice
+    def cell(code: str) -> str:           # an unknown name shows the code
+        return f'<a class="ipl" href="/events?{urlencode({"country": code})}">{_e(country_name(code))}</a>'
     body = "".join(
         f'<tr><td>{cell(r["country"])}</td><td class="num">{r["clients"]}</td>'
         f'<td class="num">{r["events"]}</td><td class="num">{r["refused"] or 0}</td></tr>' for r in rows[:limit])
     heads = [t("Country", "Ülke"), t("Clients", "İstemci"), t("Events", "Olay"), t("Refused", "Reddedilen")]
-    return ("<div class='scroll'><table class='tbl-countries'><thead><tr>" + "".join(f"<th>{h}</th>" for h in heads)
+    return ("<div class='scroll'><table><thead><tr>" + "".join(f"<th>{h}</th>" for h in heads)
             + f"</tr></thead><tbody>{body}</tbody></table></div>")
 
 
 # --------------------------------------------------------------------------------------------------- pages
 
-def kpis(s: dict[str, Any], soc: dict[str, Any], ref: dict[str, int], manual: int) -> str:
+def kpis(ctx: Ctx, s: dict[str, Any], soc: dict[str, Any], ref: dict[str, int], manual: int) -> str:
     lv = s["levels"]
-    tiles = [
-        (t("Block level", "Engel düzeyi"), lv["block"], t("clients ≥100 pts", "≥100 puanlı istemci"), "--sev-critical"),
-        (t("Suspect", "Şüpheli"), lv["suspect"], t("clients ≥60 pts", "≥60 puanlı istemci"), "--sev-serious"),
-        (t("Refused", "Reddedilen"), ref["requests"], t(f"requests from {ref['ips']} clients", f"istek, {ref['ips']} istemciden"), "--sev-critical"),
-        (t("Declared bots", "Kendini bot diye tanıtan"), ref["bots"], t("clients", "istemci"), "--sev-warning"),
-        (t("Scored events", "Puanlanan olay"), soc["events"], t("requests that hit a rule", "kural tetikleyen istek"), "--accent"),
-        (t("Hand-blocked", "Elle engellenen"), manual, t("addresses now", "şu anki adres"), "--accent"),
-    ]
-    return '<div class="kpis">' + "".join(
-        f'<div class="kpi" style="--c:var({c})"><div class="k"><span class="dot" style="--c:var({c})"></span>{_e(k)}</div>'
-        f'<div class="v">{v}</div><div class="s">{_e(sub)}</div></div>' for k, v, sub, c in tiles) + "</div>"
+
+    def events(**q: str) -> str:
+        return "/events?" + urlencode({"hours": ctx.hours, **q})
+    clients = "/clients?" + urlencode({"hours": ctx.hours})
+    return kpi_strip([
+        (t("Block level", "Engel düzeyi"), lv["block"], t("clients, 100+ points", "istemci, 100+ puan"), clients),
+        (t("Suspect", "Şüpheli"), lv["suspect"], t("clients, 60–99 points", "istemci, 60–99 puan"), clients),
+        (t("Refused", "Reddedilen"), ref["requests"], t(f"requests from {ref['ips']} clients", f"istek, {ref['ips']} istemciden"), events(result="refused")),
+        (t("Declared bots", "Kendini tanıtan bot"), ref["bots"], t("clients", "istemci"), events(rule="bot.declared")),
+        (t("Scored events", "Puanlanan olay"), soc["events"], t("requests that hit a rule", "kural tetikleyen istek"), events()),
+        (t("Blocked by hand", "Elle engellenen"), manual, t("addresses now", "şu anki adres"), "/settings"),
+    ])
 
 
 def result_name(result: str) -> str:
@@ -521,12 +369,12 @@ def result_chip(r: dict[str, Any]) -> str:
         got = t("rejected by the site", "site kabul etmedi")
     else:
         got = t("answered", "yanıt verildi")
-    glyph = {"refused": "✕", "passed": "→", "trap": "◎"}[res]
-    return (f"<span class='res {res}'><span aria-hidden='true'>{glyph}</span>{_e(result_name(res))}</span>"
-            f"<div class='muted' style='font-size:11px;margin-top:3px;white-space:nowrap'>{_e(status)} · {_e(got)}</div>")
+    return (f"<span class='res {res}'>{_e(result_name(res))}</span>"
+            f"<div class='sub nowrap'>{_e(status)} · {_e(got)}</div>")
 
 
-def feed(ctx: Ctx, rows: list[dict[str, Any]], limit: int = 40) -> str:
+def feed(ctx: Ctx, rows: list[dict[str, Any]], limit: int = 40, brief: bool = False) -> str:
+    """A table of requests; ``brief`` leaves out the site and the rules, for a panel that is not full width."""
     if not rows:
         return _empty(t("No scored requests in this range.", "Bu aralıkta puanlanan istek yok."))
     out = []
@@ -536,40 +384,39 @@ def feed(ctx: Ctx, rows: list[dict[str, Any]], limit: int = 40) -> str:
         out.append(
             f"<tr><td class='time' title='{_e(_t(r['ts'], '%d.%m.%Y %H:%M:%S'))}'>{_e(_t(r['ts'], '%d.%m %H:%M:%S'))}</td>"
             f"<td>{result_chip(r)}</td><td>{sev_chip(r['level'])}</td><td>{link_ip(r['ip'])}"
-            f"<div class='muted mono' style='font-size:11px'>{_e(r.get('country') or '')}</div></td>"
-            f"<td style='white-space:nowrap'>{_e(r['site'])}</td>"
-            f"<td><div class='path' title='{_e(r['path'])}'><span class='code'>{_e(r['method'])}</span> {_e(r['path'])}</div>"
-            f"<div class='ua muted' style='max-width:520px;-webkit-line-clamp:1' title='{_e(r.get('ua'))}'>{_e(r.get('ua') or '')}</div></td>"
-            f"<td><div class='tags'>{rules}</div></td></tr>")
-    heads = [t("Time", "Zaman"), t("Result", "Sonuç"), t("Severity", "Önem"), t("Source", "Kaynak"), "Site",
-             t("Request", "İstek"), t("Rules", "Kurallar")]
-    return ("<div class='scroll'><table class='feed'><thead><tr>" + "".join(f"<th>{h}</th>" for h in heads) +
+            f"<div class='sub'>{_e(r.get('country') or '')}</div></td>"
+            + ("" if brief else f"<td class='nowrap'>{_e(r['site'])}</td>")
+            + f"<td><div class='path' title='{_e(r['path'])}'><span class='verb'>{_e(r['method'])}</span> {_e(r['path'])}</div>"
+            f"<div class='ua one' title='{_e(r.get('ua'))}'>{_e(r.get('ua') or '')}</div></td>"
+            + ("" if brief else f"<td><div class='tags'>{rules}</div></td>") + "</tr>")
+    heads = [t("Time", "Zaman"), t("Result", "Sonuç"), t("Severity", "Önem"), t("Source", "Kaynak"), *([] if brief else ["Site"]),
+             t("Request", "İstek"), *([] if brief else [t("Rules", "Kurallar")])]
+    cls = "feed brief" if brief else "feed"
+    return (f"<div class='scroll'><table class='{cls}'><thead><tr>" + "".join(f"<th>{h}</th>" for h in heads) +
             f"</tr></thead><tbody>{''.join(out)}</tbody></table></div>")
 
 
-def threat_detections(ctx: Ctx, recent: list[dict[str, Any]], limit: int = 6) -> str:
-    """Zero-JS collapsible Threat Detection alert cards (first item expanded by default)."""
+def detections(ctx: Ctx, recent: list[dict[str, Any]], limit: int = 5) -> str:
+    """The latest detections, one line each; opening one shows the target without leaving the page."""
     if not recent:
-        return _empty(t("No active detections in this range.", "Bu aralıkta etkin tehdit tespiti yok."))
-    cards = []
-    for idx, r in enumerate(recent[:limit]):
+        return _empty(t("No detections in this range.", "Bu aralıkta tespit yok."))
+    out = []
+    for i, r in enumerate(recent[:limit]):
         rules = json.loads(r.get("scored") or "[]")
-        primary = rules[0] if rules else (r.get("category") or "event")
-        sev = SEVERITY.get(r["level"], SEVERITY["none"])
-        is_open = " open" if idx == 0 else ""
-        cards.append(
-            f'<details class="td-item"{is_open}>'
-            f'<summary><span class="dot" style="--c:var({sev["var"]})"></span>'
-            f'<span class="td-t">{_e(primary)}<span class="td-sub">{_e(_ago(r["ts"], ctx.now))} · {_e(r["ip"])}</span></span>'
-            f'</summary>'
-            f'<div class="td-det">'
-            f'<div class="td-meta"><span class="muted">{t("Target", "Hedef")}</span><span>{_e(r["site"])}</span></div>'
-            f'<div class="td-meta"><span class="muted">{t("Path", "Yol")}</span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:190px">{_e(r["method"])} {_e(r["path"])}</span></div>'
-            f'<div class="td-meta"><span class="muted">{t("Severity", "Önem")}</span><span>{sev_chip(r["level"])}</span></div>'
-            f'<a class="btn small" href="/client?{urlencode({"ip": r["ip"]})}">{t("More details →", "Ayrıntılar →")}</a>'
-            f'</div></details>'
-        )
-    return f'<div class="scroll box md" style="border-top:0"><div class="td-list">{"".join(cards)}</div></div>'
+        request = f'{r["method"]} {r["path"]}'
+        out.append(
+            f'<details class="det"{" open" if i == 0 else ""}><summary><div style="min-width:0">'
+            f'<div class="t">{_e(cat_label(r.get("category")))}</div><div class="sub">{_e(_ago(r["ts"], ctx.now))} · {_e(r["ip"])}</div></div>'
+            f'{sev_chip(r["level"])}</summary><dl>'
+            f'<dt>{t("Rule", "Kural")}</dt><dd class="mono">{_e(rules[0] if rules else "—")}</dd>'
+            f'<dt>Site</dt><dd>{_e(r["site"])}</dd>'
+            f'<dt>{t("Request", "İstek")}</dt><dd class="mono" title="{_e(request)}">{_e(request)}</dd></dl>'
+            f'<a class="btn small" href="/client?{_e(urlencode({"ip": r["ip"]}))}">{t("Open client", "İstemciyi aç")}</a></details>')
+    return "".join(out)
+
+
+def _more(href: str, label: str = "") -> str:
+    return f'<a class="btn small" href="{_e(href)}">{_e(label or t("View all", "Tümü"))}</a>'
 
 
 def overview(ctx: Ctx, s: dict[str, Any], soc: dict[str, Any], countries: list[dict[str, Any]],
@@ -577,39 +424,35 @@ def overview(ctx: Ctx, s: dict[str, Any], soc: dict[str, Any], countries: list[d
     rng = dict(ranges()).get(ctx.hours, f"{ctx.hours} h")
     rules = [(r["rule"], r["n"]) for r in s["rules"][:10]]
     cats = [(cat_label(c["category"]), c["n"]) for c in soc["categories"]]
-    ct_box = country_table(countries).replace("<div class='scroll'>", "<div class='scroll box md'>", 1)
-    actors_box = actors(ctx, s).replace("<div class='scroll'>", "<div class='scroll box md'>", 1)
-    rules_box = f"<div class='scroll box sm'>{_bars(rules, t('No rule triggered.', 'Tetiklenen kural yok.'), mono=True)}</div>"
-    cats_box = f"<div class='scroll box sm'>{_bars(cats, t('No classified clients.', 'Sınıflandırılmış istemci yok.'))}</div>"
+    hours = urlencode({"hours": ctx.hours})
     body = f"""{_posture(s, soc)}
-{kpis(s, soc, ref, manual)}
-<div class="grid eq">
-  {_panel(t("Live attack map", "Canlı saldırı haritası"), world_map(countries, s["recent"], ctx.now), "c8 stretch", t(f"live vectors & scored origins · {rng}", f"canlı saldırı hatları ve kaynaklar · {rng}"))}
-  {_panel(t("Threat detection", "Tehdit tespiti"), threat_detections(ctx, s["recent"]), "c4", t("live alerts", "canlı uyarılar"))}
+{kpis(ctx, s, soc, ref, manual)}
+<div class="grid">
+  {_panel(t("Where clients come from", "İstemciler nereden geliyor"), world_map(countries), "c8", rng)}
+  {_panel(t("Latest detections", "Son tespitler"), detections(ctx, s["recent"]), "c4", "", _more(f"/events?{hours}"))}
 </div>
-<div class="grid eq">
-  {_panel(t("Event timeline", "Olay zaman çizelgesi"), _timeline(soc), "c8 stretch", t("by severity", "önem düzeyine göre"))}
-  {_panel(t("Top countries", "En çok gelen ülkeler"), ct_box, "c4", rng)}
+<div class="grid">
+  {_panel(t("Events over time", "Zaman içinde olaylar"), _timeline(soc), "c8", t("scored requests by severity", "önem düzeyine göre puanlanan istekler"))}
+  {_panel(t("Top countries", "En çok gelen ülkeler"), country_table(countries, 7), "c4", rng)}
 </div>
-<div class="grid eq">
-  {_panel(t("Riskiest clients", "En riskli istemciler"), actors_box, "c8", t("by score, top 15", "puana göre, ilk 15"))}
+<div class="grid">
+  {_panel(t("Highest scores", "En yüksek puanlar"), actors(ctx, s, 10, ua=False), "c8", "", _more(f"/clients?{hours}"))}
   <div class="c4 stack">
-    {_panel(t("Threat classes", "Tehdit sınıfları"), cats_box, "", t("clients", "istemci"))}
-    {_panel(t("Top rules", "En sık kurallar"), rules_box, "", "")}
+    {_panel(t("Client classes", "İstemci sınıfları"), _bars(cats, t("No classified clients.", "Sınıflandırılmış istemci yok.")), "", t("clients", "istemci"))}
+    {_panel(t("AI attack frameworks", "YZ saldırı çerçeveleri"), _watchlist(soc, ctx.now), "", rng)}
   </div>
 </div>
-<div class="grid eq">
-  {_panel(t("Latest events", "Son olaylar"), feed(ctx, s["recent"], 12).replace("<div class='scroll'>", "<div class='scroll box md'>", 1) +
-    f'<div class="pager"><a href="/events?{urlencode({"hours": ctx.hours})}">{t("All events →", "Tüm olaylar →")}</a></div>', "c8", "")}
-  {_panel(t("AI framework watchlist", "YZ çerçevesi izleme listesi"), _watchlist(soc, ctx.now), "c4", rng)}
+<div class="grid">
+  {_panel(t("Latest events", "Son olaylar"), feed(ctx, s["recent"], 8, brief=True), "c8", "", _more(f"/events?{hours}"))}
+  {_panel(t("Rules that matched most", "En sık eşleşen kurallar"), _bars(rules, t("No rule triggered.", "Tetiklenen kural yok."), mono=True), "c4", t("requests", "istek"))}
 </div>"""
     return shell(ctx, "overview", t("Overview", "Genel bakış"),
-                 t("What reached the sites and what the shield did", "Sitelere ne geldi, kalkan ne yaptı"),
+                 t("What reached the sites and how it was answered", "Sitelere ne geldi, nasıl yanıtlandı"),
                  body, refresh=30)
 
 
-def actors(ctx: Ctx, s: dict[str, Any], limit: int = 15) -> str:
-    html = _actors({**s, "top": s["top"][:limit]}, ctx.now)
+def actors(ctx: Ctx, s: dict[str, Any], limit: int = 15, ua: bool = True) -> str:
+    html = _actors({**s, "top": s["top"][:limit]}, ctx.now, ua)
     for c in s["top"][:limit]:   # make the IP cells links (the values are escaped the same way in both)
         cell = f"<td class='mono'>{_e(c['ip'])}"
         html = html.replace(cell, f"<td>{link_ip(c['ip'])}", 1)
@@ -625,7 +468,7 @@ def events_page(ctx: Ctx, rows: list[dict[str, Any]], total: int, filters: dict[
     keep = f'<input type="hidden" name="hours" value="{ctx.hours}">'
     export_q = urlencode({k: v for k, v in {**filters, "hours": str(ctx.hours)}.items() if v})
 
-    # Quick-filter presets for 1-click WAF triage
+    # Quick filters
     presets = [
         (t("Blocked (403)", "Engellendi (403)"), {"result": "refused"}, filters.get("result") == "refused"),
         (t("Trapped", "Tuzağa düşen"), {"result": "trap"}, filters.get("result") == "trap"),
@@ -635,13 +478,13 @@ def events_page(ctx: Ctx, rows: list[dict[str, Any]], total: int, filters: dict[
         (t("Feed markers", "Kaynak işaretleri"), {"rule": "feed.*"}, filters.get("rule") == "feed.*"),
     ]
     qchips = (
-        '<div class="qchips"><span class="muted" style="font-weight:600">' + t("Quick filters:", "Hızlı süzgeç:") + '</span>'
+        '<div class="qchips"><span>' + t("Quick filters", "Hızlı süzgeç") + '</span>'
         + "".join(
             f'<a class="qchip{" on" if active else ""}" href="/events?{urlencode({"hours": ctx.hours, **({} if active else params)})}">{_e(lbl)}</a>'
             for lbl, params, active in presets)
         + f'<span class="spacer">'
-        + f'<a class="btn small" href="/events/export.csv?{export_q}">↓ CSV</a>'
-        + f'<a class="btn small" href="/events/export.jsonl?{export_q}">↓ JSONL</a>'
+        + f'<a class="btn small" href="/events/export.csv?{export_q}">' + t("Export CSV", "CSV indir") + '</a>'
+        + f'<a class="btn small" href="/events/export.jsonl?{export_q}">' + t("Export JSONL", "JSONL indir") + '</a>'
         + '</span></div>'
     )
 
@@ -673,9 +516,9 @@ def events_page(ctx: Ctx, rows: list[dict[str, Any]], total: int, filters: dict[
     prev = f'<a href="{_e(ctx.here(page=page - 1))}">← {t("newer", "daha yeni")}</a>' if page > 1 else ""
     nxt = f'<a href="{_e(ctx.here(page=page + 1))}">{t("older", "daha eski")} →</a>' if page < pages else ""
     pager = f'<div class="pager">{prev}<span>{t(f"page {page} of {pages} · {total} events", f"sayfa {page}/{pages} · {total} olay")}</span>{nxt}</div>'
-    body = f'<div class="grid">{_panel(t("WAF event log", "WAF olay günlüğü"), search_form + qchips + note + feed(ctx, rows, per_page) + pager, "c12", t(f"{total} matching", f"{total} eşleşme"))}</div>'
+    body = f'<div class="grid">{_panel(t("Event log", "Olay günlüğü"), search_form + qchips + note + feed(ctx, rows, per_page) + pager, "c12", t(f"{total} matching", f"{total} eşleşme"))}</div>'
     return shell(ctx, "events", t("Events & logs", "Olaylar ve loglar"),
-                 t("Search, filter, and export scored WAF requests", "Puanlanan WAF isteklerini arayın, süzün ve dışa aktarın"), body)
+                 t("Search, filter and export the requests that scored", "Puan alan istekleri arayın, süzün ve dışa aktarın"), body)
 
 
 def clients_page(ctx: Ctx, s: dict[str, Any], subnets: list[dict[str, Any]] | None = None,
@@ -685,9 +528,9 @@ def clients_page(ctx: Ctx, s: dict[str, Any], subnets: list[dict[str, Any]] | No
         sub_html = _empty(t("No coordinated /24 or /48 subnet bursts in this range.", "Bu aralıkta koordineli /24 veya /48 alt ağ saldırısı yok."))
         if subnets:
             srows = "".join(
-                f"<tr><td class='mono'><b>{_e(c['subnet'])}</b></td><td class='num'>{c['count']}</td>"
+                f"<tr><td class='mono'>{_e(c['subnet'])}</td><td class='num'>{c['count']}</td>"
                 f"<td class='num'>{c['blocked']}</td><td>{_e(', '.join(c['countries']) or '—')}</td>"
-                f"<td class='muted' style='font-size:12px'>{_e(', '.join(c['categories']) or '—')}</td></tr>"
+                f"<td class='muted'>{_e(', '.join(cat_label(x) for x in c['categories']) or '—')}</td></tr>"
                 for c in subnets[:10])
             sub_html = (f"<div class='scroll'><table><thead><tr><th>{t('Subnet', 'Alt ağ')}</th>"
                         f"<th>{t('IPs', 'IP')}</th><th>{t('Blocked', 'Engelli')}</th><th>{t('Countries', 'Ülkeler')}</th>"
@@ -695,8 +538,8 @@ def clients_page(ctx: Ctx, s: dict[str, Any], subnets: list[dict[str, Any]] | No
         fp_html = _empty(t("No rotating-IP header fingerprint clusters detected.", "Dönen IP'li başlık parmak izi kümesi görülmedi."))
         if fingerprints:
             frows = "".join(
-                f"<tr><td class='mono' style='font-size:11.5px'><b>{_e(f['hfp'])}</b>"
-                f"<div class='ua muted' style='max-width:300px;-webkit-line-clamp:1'>{_e(f.get('sample_ua') or '')}</div></td>"
+                f"<tr><td class='mono'>{_e(f['hfp'])}"
+                f"<div class='ua one' style='max-width:300px'>{_e(f.get('sample_ua') or '')}</div></td>"
                 f"<td class='num'>{f['ips']}</td><td class='num'>{f['events']}</td><td class='num'>{f['refused'] or 0}</td></tr>"
                 for f in fingerprints[:10])
             fp_html = (f"<div class='scroll'><table><thead><tr><th>{t('Fingerprint', 'Parmak izi')}</th><th>{t('Distinct IPs', 'Farklı IP')}</th>"
@@ -714,25 +557,25 @@ def client_page(ctx: Ctx, ip: str, c: dict[str, Any] | None, state: dict[str, An
     acts = []
     if state.get("crawler"):
         acts.append(f'<span class="chip on">{_e(t("verified crawler: ", "doğrulanmış tarayıcı: ") + state["crawler"])}</span>'
-                    f'<span class="muted" style="font-size:12px">{t("its requests are not scored any more", "istekleri artık puanlanmıyor")}</span>')
+                    f'<span class="muted small">{t("its requests are not scored any more", "istekleri artık puanlanmıyor")}</span>')
     if state["allowed"]:
         acts.append(f'<span class="chip on">{t("on the allow list", "izin listesinde")}</span>')
         if state["allowed_here"]:
             acts.append(form(ctx, "allow_remove", t("Remove from allow list", "İzin listesinden çıkar"),
-                             fields={"value": ip}, cls="btn small"))
+                             fields={"value": ip}, cls="btn"))
     else:
         acts.append(form(ctx, "allow_add", t("Allow (never score)", "İzin ver (hiç puanlama)"),
-                         fields={"value": ip}, cls="btn small"))
+                         fields={"value": ip}, cls="btn"))
     if state["blocked_until"]:
         until = (t("for good", "süresiz") if state["blocked_until"] > ctx.now + 3e8
                  else _t(state["blocked_until"], "%d.%m.%Y %H:%M"))
         acts.append(f'<span class="chip off">{t("hand-blocked until", "elle engelli:")} {_e(until)}</span>')
-        acts.append(form(ctx, "unblock", t("Lift the block", "Engeli kaldır"), fields={"value": ip}, cls="btn small"))
+        acts.append(form(ctx, "unblock", t("Lift the block", "Engeli kaldır"), fields={"value": ip}, cls="btn"))
     else:
         opts = "".join(f'<option value="{h}">{_e(t(*lab))}</option>' for h, lab in BLOCK_FOR)
-        acts.append(form(ctx, "block", t("Block", "Engelle"), fields={"value": ip}, cls="btn small danger",
+        acts.append(form(ctx, "block", t("Block", "Engelle"), fields={"value": ip}, cls="btn danger",
                          extra=f'<select name="hours" aria-label="{_e(t("for how long", "ne kadar süre"))}">{opts}</select>'))
-    acts.append(form(ctx, "clear", t("Reset score", "Puanı sıfırla"), fields={"value": ip}, cls="btn small",
+    acts.append(form(ctx, "clear", t("Reset score", "Puanı sıfırla"), fields={"value": ip}, cls="btn",
                      title=t("Points and the 24 h block window start from zero; later requests count again.",
                              "Puan ve 24 saatlik engel penceresi sıfırlanır, sonraki istekler yeniden sayılır.")))
     actions = f'<div class="body rowact">{"".join(acts)}</div>'
@@ -755,7 +598,7 @@ def client_page(ctx: Ctx, ip: str, c: dict[str, Any] | None, state: dict[str, An
               (t("Country", "Ülke"), _e(c.get("country") or "—")), (t("Sites", "Siteler"), _e(c["sites"])),
               (t("First seen", "İlk görülme"), _e(_t(c["first_seen"], "%d.%m.%Y %H:%M"))),
               (t("Last seen", "Son görülme"), _e(_t(c["last_seen"], "%d.%m.%Y %H:%M"))),
-              ("User-Agent", f'<span class="ua" style="max-width:none">{_e(c.get("last_ua") or "")}</span>')]
+              ("User-Agent", f'<span class="ua full">{_e(c.get("last_ua") or "")}</span>')]
         if c["frameworks"]:
             dl.insert(4, (t("Frameworks", "Çerçeveler"), "".join(f'<span class="tag fw">{_e(f)}</span>' for f in c["frameworks"])))
         kv = '<dl class="kv body">' + "".join(f"<dt>{k}</dt><dd>{v}</dd>" for k, v in dl) + "</dl>"
@@ -780,7 +623,7 @@ def rules_page(ctx: Ctx, rules: list[dict[str, Any]], sites: dict[str, dict[str,
             cells.append(f"<td><div class='rowact'>{toggle(ctx, 'rule', on, {'site': n, 'rule': r['id']}, t('on', 'açık'), t('off', 'kapalı'))}"
                          f"<span class='muted num' title='{_e(t('matches in range', 'aralıktaki eşleşme'))}'>{count}</span></div></td>")
         note = r.get("note") or ""
-        rows.append(f"<tr><td><span class='mono'>{_e(r['id'])}</span><div class='muted' style='font-size:11px;max-width:520px'>{_e(note)}</div></td>"
+        rows.append(f"<tr><td><span class='mono'>{_e(r['id'])}</span><div class='sub' style='max-width:520px'>{_e(note)}</div></td>"
                     f"<td>{_e(cat_label(r['category']))}</td><td class='num'>{r['score']}</td>{''.join(cells)}</tr>")
     table = ("<div class='scroll'><table><thead><tr>" + "".join(f"<th>{h}</th>" for h in heads) +
              f"</tr></thead><tbody>{''.join(rows)}</tbody></table></div>")
@@ -827,7 +670,7 @@ def bots_page(ctx: Ctx, sites: dict[str, dict[str, Any]], crawlers: list[dict[st
                 ("allow", t("allow bots", "botlara izin ver"))]
     names = dict(policies)
     site_rows = "".join(
-        f"<tr><td class='mono'>{_e(n)}<div class='muted' style='font-size:11px'>{_e(', '.join(v['hosts']))}</div></td>"
+        f"<tr><td class='mono'>{_e(n)}<div class='sub'>{_e(', '.join(v['hosts']))}</div></td>"
         f"<td>{choice(ctx, 'site_bots', v['bots'], {'site': n}, policies)}</td>"
         f"<td class='muted'>{_e(t('config: ', 'yapılandırma: ') + names[v['base_bots']])}</td></tr>" for n, v in sites.items())
     site_tbl = ("<p class='note'>" + t("On a site that refuses bots, every client whose User-Agent says it is automated is "
@@ -856,19 +699,19 @@ def bots_page(ctx: Ctx, sites: dict[str, dict[str, Any]], crawlers: list[dict[st
         if c["rdns"]:
             how.append(t(f"reverse DNS ({', '.join(c['rdns'])}): {confirmed} confirmed",
                          f"ters DNS ({', '.join(c['rdns'])}): {confirmed} doğrulanmış"))
-        crow.append(f"<tr><td><b>{_e(c['name'])}</b><div class='muted mono' style='font-size:11px;max-width:460px;word-break:break-all'>{_e(c['user_agent'])}</div></td>"
-                    f"<td class='muted' style='font-size:12px'>{'<br>'.join(_e(h) for h in how)}</td>"
+        crow.append(f"<tr><td><b>{_e(c['name'])}</b><div class='sub mono' style='max-width:460px;word-break:break-all'>{_e(c['user_agent'])}</div></td>"
+                    f"<td class='muted small'>{'<br>'.join(_e(h) for h in how)}</td>"
                     f"<td>{toggle(ctx, 'crawler', c['on'], {'name': c['name']}, t('passes', 'geçer'), t('refused', 'reddedilir'))}</td></tr>")
     crawl_tbl = ("<p class='note'>" + t("A crawler passes only from its operator's own addresses and is never scored, on any "
                                         "site. A copy of its User-Agent from elsewhere is a declared bot.",
                                         "Bir tarayıcı yalnızca kendi şirketinin adreslerinden geçer ve hiçbir sitede "
                                         "puanlanmaz. User-Agent'ını başka yerden kopyalayan sıradan bot sayılır.") + "</p>"
                  f"<div class='scroll'><table><thead><tr><th>{t('Crawler', 'Tarayıcı')}</th><th>{t('Verified by', 'Doğrulama')}</th><th></th></tr></thead><tbody>{''.join(crow)}</tbody></table></div>")
-    prev = (f"<div class='body rowact' style='align-items:center'>{toggle(ctx, 'previews', previews, {}, t('pass', 'geçer'), t('refused', 'reddedilir'))}"
-            f"<span class='muted' style='font-size:12px'>{t('Telegram, WhatsApp, Slack, Discord, X, Facebook, LinkedIn, Mastodon… fetch the one page someone shared.', 'Telegram, WhatsApp, Slack, Discord, X, Facebook, LinkedIn, Mastodon… yalnızca paylaşılan sayfayı çeker.')}</span></div>")
+    prev = (f"<div class='body rowact'>{toggle(ctx, 'previews', previews, {}, t('pass', 'geçer'), t('refused', 'reddedilir'))}"
+            f"<span class='muted small'>{t('Telegram, WhatsApp, Slack, Discord, X, Facebook, LinkedIn, Mastodon… fetch the one page someone shared.', 'Telegram, WhatsApp, Slack, Discord, X, Facebook, LinkedIn, Mastodon… yalnızca paylaşılan sayfayı çeker.')}</span></div>")
     updated = crawl_file.get("updated")
     body = f"""<div class="grid">{_panel(t("Sites", "Siteler"), site_tbl, "c12", "")}</div>
-<div class="grid">{_panel(t("Verified crawlers", "Doğrulanmış tarayıcılar"), crawl_tbl, "c8", t("list updated ", "liste güncellendi: ") + _ago(updated, ctx.now))}
+<div class="grid start">{_panel(t("Verified crawlers", "Doğrulanmış tarayıcılar"), crawl_tbl, "c8", t("list updated: ", "liste güncellendi: ") + _ago(updated, ctx.now))}
 {_panel(t("Link previews", "Bağlantı önizlemeleri"), prev, "c4", "")}</div>
 <div class="grid">{_panel(t("Traffic by kind of client", "İstemci türüne göre trafik"), _traffic(traffic), "c12", t("last 14 days", "son 14 gün"))}</div>"""
     return shell(ctx, "bots", t("Bots & crawlers", "Botlar ve tarayıcılar"),
@@ -883,13 +726,13 @@ def settings_page(ctx: Ctx, eff: dict[str, Any], blocks: dict[str, float], histo
                 if eff["mode"] == "block" else
                 t("Observe: everything is scored and recorded, nothing is refused (except hand-blocked addresses).",
                   "İzleme: her şey puanlanır ve kaydedilir, hiçbir şey reddedilmez (elle engellenenler hariç)."))
-    mode = (f"<div class='body rowact' style='align-items:center'>"
+    mode = (f"<div class='body rowact'>"
             f"<div class='segs{' warn' if eff['mode'] == 'block' else ''}'>"
             + ("".join(
                 f'<span class="seg on">{_e(lab)}</span>' if eff["mode"] == val else
                 form(ctx, "mode", lab, fields={"value": val}, cls="seg")
                 for val, lab in (("observe", t("Observe", "İzleme")), ("block", t("Block", "Engelleme")))))
-            + f"</div><span class='muted' style='font-size:12px'>{_e(mode_txt)} "
+            + f"</div><span class='muted small'>{_e(mode_txt)} "
             + _e(t(f"(config: {eff['base_mode']})", f"(yapılandırma: {eff['base_mode']})")) + "</span></div>")
     base_rows = "".join(f"<tr><td class='mono'>{_e(n)}</td><td class='muted'>{t('config file', 'yapılandırma dosyası')}</td><td></td></tr>"
                         for n in eff["allow_base"])
@@ -900,7 +743,8 @@ def settings_page(ctx: Ctx, eff: dict[str, Any], blocks: dict[str, float], histo
     add = form(ctx, "allow_add", t("Add", "Ekle"), cls="btn primary",
                extra=f'<input type="text" name="value" placeholder="203.0.113.7 {t("or", "ya da")} 203.0.113.0/24" size="30" required>')
     allow = (f"<p class='note'>{t('These addresses are never scored or refused, on any site.', 'Bu adresler hiçbir sitede puanlanmaz ve reddedilmez.')}</p>"
-             f"<div class='scroll'><table><tbody>{base_rows}{extra_rows}</tbody></table></div><div class='body'>{add}</div>")
+             + (f"<div class='scroll'><table><tbody>{base_rows}{extra_rows}</tbody></table></div>" if base_rows or extra_rows else "")
+             + f"<div class='body'>{add}</div>")
     live = sorted(((ip, u) for ip, u in blocks.items() if u > ctx.now), key=lambda x: x[1])
     brow = "".join(
         f"<tr><td>{link_ip(ip)}</td><td class='muted'>{_e(t('for good', 'süresiz') if u > ctx.now + 3e8 else _t(u, '%d.%m.%Y %H:%M'))}</td>"
@@ -921,9 +765,9 @@ def settings_page(ctx: Ctx, eff: dict[str, Any], blocks: dict[str, float], histo
     if telegram:
         tg = (f"<div class='body rowact'><span class='chip on'>{t('connected', 'bağlı')}</span>"
               f"{form(ctx, 'telegram_now', t('Send yesterday’s summary now', 'Dünün özetini şimdi gönder'), cls='btn small')}"
-              f"<span class='muted' style='font-size:12px'>{_e(t('last daily message: ', 'son günlük mesaj: ') + _ago(telegram_last, ctx.now))}</span></div>")
+              f"<span class='muted small'>{_e(t('last daily message: ', 'son günlük mesaj: ') + _ago(telegram_last, ctx.now))}</span></div>")
     else:
-        tg = ("<div class='body rowact'><span class='chip off'>" + t("not set up", "ayarlı değil") + "</span><span class='muted' style='font-size:12px'>"
+        tg = ("<div class='body rowact'><span class='chip'>" + t("not set up", "ayarlı değil") + "</span><span class='muted small'>"
               + t("Fill TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in the deployment's .env and restart.",
                   "Kurulumun .env dosyasında TELEGRAM_BOT_TOKEN ve TELEGRAM_CHAT_ID alanlarını doldurup yeniden başlatın.") + "</span></div>")
     tg += "<p class='note'>" + t("Every day at 09:00: what was refused the day before. And one message when an agent starts "
@@ -935,7 +779,7 @@ def settings_page(ctx: Ctx, eff: dict[str, Any], blocks: dict[str, float], histo
     sl = eff.get("syslog") or {"host": "", "port": 514, "proto": "udp", "fmt": "cef", "min_level": "none"}
     sl_on = bool(eff.get("syslog_enabled"))
     sl_chip = (f"<span class='chip on'>{t('active', 'etkin')} · {_e(sl['fmt'].upper())} · {_e(sl['proto'].upper())}</span>"
-               if sl_on else f"<span class='chip off'>{t('disabled', 'kapalı')}</span>")
+               if sl_on else f"<span class='chip'>{t('off', 'kapalı')}</span>")
     proto_opts = "".join(f"<option value='{p}'{' selected' if sl['proto'] == p else ''}>{p.upper()}</option>"
                          for p in ("udp", "tcp"))
     fmt_opts = "".join(f"<option value='{f}'{' selected' if sl['fmt'] == f else ''}>{_e(lab)}</option>"
@@ -952,17 +796,17 @@ def settings_page(ctx: Ctx, eff: dict[str, Any], blocks: dict[str, float], histo
         + "</div>"
         + f"<form method='post' action='/action' class='body'>{sl_hidden}<div class='form-grid'>"
         + f"<div class='field'><label>{t('Syslog host / IP', 'Syslog sunucusu / IP')}</label>"
-        + f"<input type='text' name='host' value='{_e(sl['host'])}' placeholder='10.0.0.50 or siem.local'></div>"
+        + f"<input type='text' name='host' value='{_e(sl['host'])}' placeholder='{t('10.0.0.50 or siem.local', '10.0.0.50 ya da siem.local')}'></div>"
         + f"<div class='field'><label>Port</label><input type='number' name='port' min='1' max='65535' value='{_e(sl['port'])}'></div>"
         + f"<div class='field'><label>{t('Protocol', 'Protokol')}</label><select name='proto'>{proto_opts}</select></div>"
         + f"<div class='field'><label>{t('Format', 'Biçim')}</label><select name='fmt'>{fmt_opts}</select></div>"
         + f"<div class='field'><label>{t('Min severity', 'En düşük önem')}</label><select name='min_level'>{lv_opts}</select></div>"
-        + f"<div class='field'><button class='btn primary' type='submit'>{t('Save Syslog', 'Syslog Kaydet')}</button></div>"
+        + f"<div class='field'><button class='btn primary' type='submit'>{t('Save', 'Kaydet')}</button></div>"
         + "</div></form>"
         + "<p class='note'>" + t(
-            "Streams every scored WAF event in real time to Splunk, Wazuh, Graylog, QRadar, ELK, or rsyslog. "
+            "Streams every scored event in real time to Splunk, Wazuh, Graylog, QRadar, ELK, or rsyslog. "
             "CEF is recommended for SIEM parsers; JSON works best for Logstash/Vector/Fluent Bit.",
-            "Puanlanan her WAF olayını gerçek zamanlı olarak Splunk, Wazuh, Graylog, QRadar, ELK veya rsyslog'a aktarır. "
+            "Puanlanan her olayı gerçek zamanlı olarak Splunk, Wazuh, Graylog, QRadar, ELK veya rsyslog'a aktarır. "
             "SIEM ayrıştırıcıları için CEF; Logstash/Vector/Fluent Bit için JSON önerilir.") + "</p>"
     )
 
@@ -971,7 +815,7 @@ def settings_page(ctx: Ctx, eff: dict[str, Any], blocks: dict[str, float], histo
     wh_on = bool(eff.get("webhook_enabled"))
     wh_chip = (f"<span class='chip on'>{t('active', 'etkin')}"
                + (f" · HMAC" if wh.get("has_secret") else "") + "</span>"
-               if wh_on else f"<span class='chip off'>{t('disabled', 'kapalı')}</span>")
+               if wh_on else f"<span class='chip'>{t('off', 'kapalı')}</span>")
     wh_hidden = "".join(f'<input type="hidden" name="{k}" value="{_e(v)}">'
                         for k, v in (("do", "webhook"), ("token", ctx.token), ("back", ctx.here())))
     wh_form = (
@@ -980,11 +824,11 @@ def settings_page(ctx: Ctx, eff: dict[str, Any], blocks: dict[str, float], histo
            f"{form(ctx, 'webhook', t('Disable', 'Kapat'), fields={'value': 'off'}, cls='btn small danger')}</div>" if wh_on else "")
         + "</div>"
         + f"<form method='post' action='/action' class='body'>{wh_hidden}<div class='form-grid'>"
-        + f"<div class='field' style='grid-column:span 2'><label>{t('Webhook URL', 'Webhook adresi')}</label>"
+        + f"<div class='field wide'><label>{t('Webhook URL', 'Webhook adresi')}</label>"
         + f"<input type='text' name='url' value='{_e(wh['url'])}' placeholder='https://soar.example/hooks/agentmirage'></div>"
         + f"<div class='field'><label>{t('HMAC secret (optional)', 'HMAC anahtarı (isteğe bağlı)')}</label>"
         + f"<input type='text' name='secret' value='' placeholder='{_e(t('kept if left empty', 'boş bırakılırsa korunur') if wh.get('has_secret') else t('signing secret', 'imza anahtarı'))}'></div>"
-        + f"<div class='field'><button class='btn primary' type='submit'>{t('Save Webhook', 'Webhook Kaydet')}</button></div>"
+        + f"<div class='field'><button class='btn primary' type='submit'>{t('Save', 'Kaydet')}</button></div>"
         + "</div></form>"
         + "<p class='note'>" + t(
             "Pushes a signed JSON POST (X-AgentMirage-Signature: sha256=...) immediately on ip.blocked and ip.unblocked "
@@ -993,27 +837,27 @@ def settings_page(ctx: Ctx, eff: dict[str, Any], blocks: dict[str, float], histo
             "(X-AgentMirage-Signature: sha256=...). Cloudflare, AWS WAF, firewall API veya SOAR (n8n / Shuffle) için.") + "</p>"
     )
 
-    # -- Deception 2.0 (API Tarpit) & MirageNet Community Intel toggles
+    # -- API tarpit, MirageNet and metrics
     adv = (
-        f"<div class='body rowact' style='justify-content:space-between'>"
-        f"<div><b>{t('Infinite API Tarpit (Deception 2.0)', 'Sonsuz API Tuzağı (Aldatma 2.0)')}</b>"
-        f"<div class='muted' style='font-size:12px'>{t('Deterministic fake OpenAPI & endless pagination at /api-docs/<hmac>/ to drain autonomous agent budgets.', 'Otonom ajanların token bütçesini tüketmek için /api-docs/<hmac>/ altında sonsuz sahte OpenAPI ve sayfalama sunar.')}</div></div>"
+        f"<div class='setrow'>"
+        f"<div><b>{t('Endless API trap', 'Sonsuz API tuzağı')}</b>"
+        f"<div class='sub'>{t('A made-up OpenAPI document with endless pages under /api-docs/, so an autonomous agent spends its budget there.', '/api-docs/ altında sayfaları bitmeyen sahte bir OpenAPI belgesi sunar; otonom ajan bütçesini orada harcar.')}</div></div>"
         f"{toggle(ctx, 'tarpit', bool(eff.get('tarpit')), {}, t('on', 'açık'), t('off', 'kapalı'))}</div>"
-        f"<div class='body rowact' style='justify-content:space-between;border-top:1px solid var(--line)'>"
+        f"<div class='setrow'>"
         f"<div><b>{t('MirageNet community feed (opt-in)', 'MirageNet topluluk akışı (isteğe bağlı)')}</b>"
-        f"<div class='muted' style='font-size:12px'>{t('Publish anonymized markers & fingerprint clusters at /feed/community.json (never IPs, sites, or paths) or share directly to the central GitHub feed.', '/feed/community.json altında anonim işaretler ve parmak izi kümelerini yayınlar (asla IP, site veya yol içermez) ya da doğrudan merkezi GitHub akışına katkı gönderir.')}</div></div>"
+        f"<div class='sub'>{t('Publish anonymized markers & fingerprint clusters at /feed/community.json (never IPs, sites, or paths) or share directly to the central GitHub feed.', '/feed/community.json altında anonim işaretler ve parmak izi kümelerini yayınlar (asla IP, site veya yol içermez) ya da doğrudan merkezi GitHub akışına katkı gönderir.')}</div></div>"
         f"<div class='rowact'>{toggle(ctx, 'community_share', bool(eff.get('community_share')), {}, t('on', 'açık'), t('off', 'kapalı'))}"
-        + (f"<a class='btn small' href='/feed/community.json'>{t('Preview JSON', 'JSON Önizle')}</a>" if eff.get("community_share") else "")
-        + (f"<a class='btn small primary' href='{_e(community_submit_url)}' target='_blank' rel='noreferrer noopener'>{t('Share to GitHub ↗', 'GitHub’a Gönder ↗')}</a>" if community_submit_url else "")
+        + (f"<a class='btn small' href='/feed/community.json'>{t('Preview JSON', 'JSON önizle')}</a>" if eff.get("community_share") else "")
+        + (f"<a class='btn small primary' href='{_e(community_submit_url)}' target='_blank' rel='noreferrer noopener'>{t('Share on GitHub', 'GitHub’a gönder')}</a>" if community_submit_url else "")
         + "</div></div>"
-        f"<div class='body rowact' style='justify-content:space-between;border-top:1px solid var(--line)'>"
-        f"<div><b>{t('Prometheus /metrics & Grafana', 'Prometheus /metrics ve Grafana')}</b>"
-        f"<div class='muted' style='font-size:12px'>{t('Scrape /metrics directly (optional AGENTMIRAGE_METRICS_TOKEN); import contrib/grafana/agentmirage-dashboard.json.', '/metrics ucunu Prometheus ile doğrudan çekin (isteğe bağlı AGENTMIRAGE_METRICS_TOKEN); contrib/grafana/agentmirage-dashboard.json panosunu içe aktarın.')}</div></div>"
-        f"<a class='btn small' href='/metrics'>{t('View /metrics', '/metrics Gör')}</a></div>"
+        f"<div class='setrow'>"
+        f"<div><b>{t('Prometheus and Grafana', 'Prometheus ve Grafana')}</b>"
+        f"<div class='sub'>{t('Scrape /metrics directly (optional AGENTMIRAGE_METRICS_TOKEN); import contrib/grafana/agentmirage-dashboard.json.', '/metrics ucunu Prometheus ile doğrudan çekin (isteğe bağlı AGENTMIRAGE_METRICS_TOKEN); contrib/grafana/agentmirage-dashboard.json panosunu içe aktarın.')}</div></div>"
+        f"<a class='btn small' href='/metrics'>{t('Open /metrics', '/metrics aç')}</a></div>"
     )
 
     body = f"""<div class="grid">{_panel(t("Mode", "Mod"), mode, "c6", "")}{_panel("Telegram", tg, "c6", "")}</div>
-<div class="grid">{_panel(t("Deception 2.0, MirageNet & Observability", "Aldatma 2.0, MirageNet ve Gözlemlenebilirlik"), adv, "c12", "")}</div>
+<div class="grid">{_panel(t("Traps, sharing and metrics", "Tuzaklar, paylaşım ve ölçümler"), adv, "c12", "")}</div>
 <div class="grid">{_panel(t("Syslog / SIEM export", "Syslog / SIEM dışa aktarımı"), sl_form, "c12", t("UDP/TCP · CEF / RFC 5424 / JSON", "UDP/TCP · CEF / RFC 5424 / JSON"))}</div>
 <div class="grid">{_panel(t("Active response webhook", "Anlık engelleme webhook'u"), wh_form, "c12", t("HTTP POST · HMAC-SHA256", "HTTP POST · HMAC-SHA256"))}</div>
 <div class="grid">{_panel(t("Allow list", "İzin listesi"), allow, "c6", "")}{_panel(t("Blocked by hand", "Elle engellenenler"), blocked, "c6", "")}</div>
@@ -1051,31 +895,29 @@ def proposals_page(ctx: Ctx, data: dict[str, Any], seen: dict[str, int], impact:
     # -- summary tiles
     tiles = [
         (t("Waiting", "Karar bekleyen"), len(pending),
-         t(f"{high} high, {len(pending) - high} medium", f"{high} yüksek, {len(pending) - high} orta güvenli"), "--sev-warning"),
-        (t("Approved markers", "Onaylanan işaret"), len(active), t("applied by the proxy", "proxy uyguluyor"), "--accent"),
-        (t("Caught requests", "Yakalanan istek"), impact["requests"], t(f"recorded · {rng}", f"kayıtlı · {rng}"), "--sev-critical"),
+         t(f"{high} high, {len(pending) - high} medium", f"{high} yüksek, {len(pending) - high} orta güvenli"), ""),
+        (t("Approved markers", "Onaylanan işaret"), len(active), t("applied by the proxy", "proxy uyguluyor"), ""),
+        (t("Caught requests", "Yakalanan istek"), impact["requests"], t(f"recorded · {rng}", f"kayıtlı · {rng}"), ""),
         (t("Refused", "Reddedilen"), impact["refused"],
-         t(f"requests from {impact['ips']} IPs", f"istek, {impact['ips']} IP'den"), "--sev-critical"),
+         t(f"requests from {impact['ips']} IPs", f"istek, {impact['ips']} IP'den"), ""),
         (t("Watched sources", "İzlenen kaynak"), len(data.get("repos") or {}),
-         t(f"last scan {_ago(data.get('last_run'), ctx.now)}", f"son tarama {_ago(data.get('last_run'), ctx.now)}"), "--accent"),
-        (t("New candidates", "Yeni çatı adayı"), len(cands), t("GitHub repositories", "GitHub deposu"), "--sev-low"),
+         t(f"last scan {_ago(data.get('last_run'), ctx.now)}", f"son tarama {_ago(data.get('last_run'), ctx.now)}"), ""),
+        (t("New candidates", "Yeni çatı adayı"), len(cands), t("GitHub repositories", "GitHub deposu"), ""),
     ]
-    kpi = '<div class="kpis">' + "".join(
-        f'<div class="kpi" style="--c:var({c})"><div class="k"><span class="dot" style="--c:var({c})"></span>{_e(k)}</div>'
-        f'<div class="v">{v}</div><div class="s">{_e(sub)}</div></div>' for k, v, sub, c in tiles) + "</div>"
+    kpi = kpi_strip(tiles)
 
     # -- feed watcher bar
     run_btn = (f"<span class='muted'>{t('A scan is running…', 'Tarama sürüyor…')}</span>" if running else
                form(ctx, "feed_run", t("Scan now", "Şimdi tara"), cls="btn small"))
-    errs = "".join(f"<li class='mono' style='font-size:12px'>{_e(e)}</li>" for e in data.get("errors") or [])
-    status = (f"<div class='body rowact' style='align-items:center'>{run_btn}<span class='muted' style='font-size:12px'>"
+    errs = "".join(f"<li class='mono'>{_e(e)}</li>" for e in data.get("errors") or [])
+    status = (f"<div class='body rowact'>{run_btn}<span class='muted small'>"
               + _e(t(f"last scan {_ago(data.get('last_run'), ctx.now)} · {data.get('last_new', 0)} new findings · "
                      f"{len(data.get('repos') or {})} repositories watched · runs about once a day",
                      f"son tarama {_ago(data.get('last_run'), ctx.now)} · {data.get('last_new', 0)} yeni bulgu · "
                      f"{len(data.get('repos') or {})} depo izleniyor · günde yaklaşık bir kez çalışır"))
               + "</span></div>"
               + (f"<div class='body'><b>{t('Sources that failed last time:', 'Son taramada okunamayan kaynaklar:')}</b><ul>{errs}</ul></div>" if errs else "")
-              + "<details><summary class='body muted' style='font-size:12px'>" + t("How this page works", "Bu sayfa nasıl çalışır?")
+              + "<details class='more'><summary>" + t("How this page works", "Bu sayfa nasıl çalışır?")
               + "</summary><p class='note'>" + t(
                   "Markers come from published indicator lists and from the lines new commits add to framework "
                   "repositories. They are matched with fixed patterns; nothing is applied until you approve it here. "
@@ -1093,8 +935,8 @@ def proposals_page(ctx: Ctx, data: dict[str, Any], seen: dict[str, int], impact:
     # -- what the approved markers caught
     if impact["recent"]:
         caught = (feed(ctx, impact["recent"], limit=100).replace("<div class='scroll'>", "<div class='scroll box'>", 1)
-                  + f"<div class='body' style='font-size:12px'><a href='{_e(caught_link)}'>"
-                  + t("All of them on the Events page →", "Hepsini Olaylar sayfasında gör →") + "</a></div>")
+                  + f"<div class='pager'><a href='{_e(caught_link)}'>"
+                  + t("All of them on the Events page", "Hepsini Olaylar sayfasında gör") + "</a></div>")
     else:
         caught = _empty(t(f"No request carried an approved marker in the last {rng}. When one does, the request, "
                           "the IP and the answer it got (403 = refused) appear here.",
@@ -1107,7 +949,7 @@ def proposals_page(ctx: Ctx, data: dict[str, Any], seen: dict[str, int], impact:
 
     def raw(p: dict[str, Any]) -> str:
         if p.get("raw") and p["raw"] != p["value"]:
-            return f"<div class='muted mono' style='font-size:11px;word-break:break-all'>{_e(t('from: ', 'kaynak metni: ') + p['raw'])}</div>"
+            return f"<div class='sub mono' style='word-break:break-all'>{_e(t('from: ', 'kaynak metni: ') + p['raw'])}</div>"
         return ""
 
     def approve(p: dict[str, Any]) -> str:
@@ -1120,14 +962,14 @@ def proposals_page(ctx: Ctx, data: dict[str, Any], seen: dict[str, int], impact:
 
     prow = "".join(
         f"<tr><td class='mono' style='word-break:break-all;max-width:420px'><b>{_e(p['value'])}</b>{raw(p)}</td>"
-        f"<td>{_e(p['framework'])}</td><td style='font-size:12px'>{src(p)}</td><td>{_e(p['confidence'])}</td>"
+        f"<td>{_e(p['framework'])}</td><td>{src(p)}</td><td>{_e(p['confidence'])}</td>"
         f"<td class='num'>{seen.get(p['id'], 0)}</td>"
         f"<td><div class='rowact'>{approve(p)}{form(ctx, 'feed_reject', t('Reject', 'Reddet'), fields={'id': p['id']}, cls='btn small')}</div></td></tr>"
         for p in sorted(pending, key=lambda p: (p["confidence"] != "high", p["framework"], p["value"].lower())))
-    bulk = (f"<div class='body rowact' style='align-items:center'>"
+    bulk = (f"<div class='body rowact'>"
             + form(ctx, "feed_approve_high", t(f"Approve all {high} high-confidence markers (Block)",
                                                 f"Yüksek güvenli {high} işaretin hepsini onayla (Engelle)"), cls="btn small danger")
-            + f"<span class='muted' style='font-size:12px'>{t('Medium ones stay here for one by one.', 'Orta güvenliler tek tek karar için burada kalır.')}</span></div>"
+            + f"<span class='muted small'>{t('Medium ones stay here for one by one.', 'Orta güvenliler tek tek karar için burada kalır.')}</span></div>"
             if high else "")
     ptbl = bulk + (_box(f"<table><thead><tr><th>{t('User-Agent contains', 'User-Agent şunu içerir')}</th>"
                         f"<th>{t('Framework', 'Çatı')}</th><th>{t('Source', 'Kaynak')}</th><th>{t('Confidence', 'Güven')}</th>"
@@ -1141,7 +983,7 @@ def proposals_page(ctx: Ctx, data: dict[str, Any], seen: dict[str, int], impact:
             return "<td class='num muted'>0</td><td class='num muted'>0</td><td class='muted'>—</td>"
         link = f"/events?{urlencode({'rule': p['id'], 'hours': ctx.hours})}"
         return (f"<td class='num'><a href='{_e(link)}'><b>{c['n']}</b></a></td><td class='num'>{c['ips']}</td>"
-                f"<td class='muted' style='white-space:nowrap'>{_e(_ago(c['last'], ctx.now))}</td>")
+                f"<td class='muted nowrap'>{_e(_ago(c['last'], ctx.now))}</td>")
 
     arow = "".join(
         f"<tr><td class='mono' style='word-break:break-all'>{_e(p['value'])}</td><td>{_e(p['framework'])}</td>"
@@ -1156,7 +998,7 @@ def proposals_page(ctx: Ctx, data: dict[str, Any], seen: dict[str, int], impact:
     # -- new framework candidates
     crow = "".join(
         f"<tr><td>{_out_link('https://github.com/' + c['repo'], c['repo'])}"
-        f"<div class='muted' style='font-size:11px;max-width:460px'>{_e(c.get('description'))}</div></td>"
+        f"<div class='sub' style='max-width:460px'>{_e(c.get('description'))}</div></td>"
         f"<td class='num'>{_e(c.get('stars'))}</td><td class='muted'>{_e(c.get('pushed'))}</td>"
         f"<td><div class='rowact'>{form(ctx, 'feed_watch', t('Watch repo', 'Depoyu izle'), fields={'id': c['repo']}, cls='btn small primary', title=t('Read its new commits from the next scan on', 'Bir sonraki taramadan itibaren yeni commitlerini oku'))}"
         f"{form(ctx, 'feed_ignore', t('Ignore', 'Yok say'), fields={'id': c['repo']}, cls='btn small')}</div></td></tr>"
@@ -1170,15 +1012,15 @@ def proposals_page(ctx: Ctx, data: dict[str, Any], seen: dict[str, int], impact:
             + (_box(f"<table><thead><tr><th>{t('Repository', 'Depo')}</th><th>★</th>"
                     f"<th>{t('Last push', 'Son push')}</th><th></th></tr></thead><tbody>{crow}</tbody></table>")
                if crow else _empty(t("No new candidate.", "Yeni aday yok.")))
-            + (f"<div class='body'><div class='muted' style='font-size:11px;margin-bottom:6px'>"
+            + (f"<div class='body'><div class='sub' style='margin:0 0 6px'>"
                f"{t('Watched from here:', 'Buradan izlemeye alınanlar:')}</div><div class='tags'>"
                + "".join(f"<span class='tag'>{_e(w['repo'])}</span>" for w in watched) + "</div></div>" if watched else ""))
 
     # -- filtered
     frow = "".join(
         f"<tr><td class='mono' style='word-break:break-all;max-width:420px'>{_e(p['value'])}</td><td>{_e(p['framework'])}</td>"
-        f"<td class='muted' style='font-size:12px'>{_e(p.get('reason'))}</td></tr>" for p in filtered[:200])
-    ftbl = (f"<details><summary class='body'>{t(f'Show {len(filtered)} filtered findings', f'Elenen {len(filtered)} bulguyu göster')}</summary>"
+        f"<td class='muted small'>{_e(p.get('reason'))}</td></tr>" for p in filtered[:200])
+    ftbl = (f"<details class='more'><summary>{t(f'Show {len(filtered)} filtered findings', f'Elenen {len(filtered)} bulguyu göster')}</summary>"
             f"<p class='note'>{t('Too generic to be a safe marker; these can not be approved.', 'Güvenli bir işaret olamayacak kadar genel; onaylanamazlar.')}</p>"
             + _box(f"<table><tbody>{frow}</tbody></table>") + "</details>" if frow else
             _empty(t("Nothing filtered.", "Elenen yok.")))

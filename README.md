@@ -10,7 +10,7 @@ their own exploits and keep going at machine speed. AgentMirage is an awareness 
 practical sensor: it shows you whether they are already knocking, and gives you a way to
 stop them.
 
-> Status: 0.2.2, active development. Runs in production in front of a few small sites. Expect the
+> Status: 0.2.3, active development. Runs in production in front of a few small sites. Expect the
 > rule catalog to change often.
 
 > **How this was built.** Most of the code, rules and documentation were written by an AI
@@ -19,7 +19,7 @@ stop them.
 > source and must pass the shared test vectors in both engines, but treat the catalog as a
 > starting point: run it over your own logs (`replay`) and in observe mode before you block.
 
-![The AgentMirage console: a week of traffic, blocked clients by country, the event timeline and the rules that fired](docs/img/overview.png)
+![The AgentMirage console: a week of traffic, a dot map of clients by severity, the latest detections and events over time](docs/img/overview.png)
 
 <details>
 <summary>More screenshots: events & search, clients & fingerprint campaigns, game trap, settings & SIEM, knowledge base, one client</summary>
@@ -37,13 +37,13 @@ console shows who is playing right now, for how long, and whether a script or a 
 
 ![Game trap page with one agent playing live and four players over the week](docs/img/game.png)
 
-**Settings & SIEM.** Live toggles for mode, Deception 2.0 (infinite API tarpit), MirageNet community intel, Prometheus `/metrics`, Syslog/SIEM (CEF/RFC 5424/JSON), and HMAC-signed webhooks.
+**Settings & SIEM.** Live toggles for mode, the endless API trap, MirageNet community intel, Prometheus `/metrics`, Syslog/SIEM (CEF/RFC 5424/JSON), and HMAC-signed webhooks.
 
 ![Settings and SIEM page with Syslog export, active response webhook, API tarpit, and MirageNet controls](docs/img/settings.png)
 
-**Knowledge base (`/kb`).** Built-in integration playbooks with architecture diagram, visual UI mockups, and pre-filled commands for FortiGate, Palo Alto, pfSense/OPNsense, Cloudflare, AWS WAF, HAProxy, nginx/K8s/Envoy, `nftables`, and Wazuh.
+**Knowledge base (`/kb`).** One guide per product, with steps, the values to enter and commands that already carry your console's address: FortiGate, Palo Alto, pfSense/OPNsense, Cloudflare, AWS WAF, HAProxy, nginx/K8s/Envoy, `nftables`, and Wazuh.
 
-![Knowledge base page with integration architecture diagram and step-by-step FortiGate and Palo Alto playbooks](docs/img/kb.png)
+![Knowledge base: where AgentMirage sits next to a WAF, four ways to connect it, and the list of guides](docs/img/kb.png)
 
 **One client.** A HexStrike agent: refused at the first request, then trapped by the game.
 
@@ -85,7 +85,7 @@ agentmirage replay --ip-from x_forwarded_for --trusted 10.0.0.0/8 lb-access.log 
 
 You get the clients that would have been watched, suspected or blocked, the AI framework
 markers seen, and the rules that fired. Add `--db replay.sqlite3` and open the results in the
-SOC console with `agentmirage admin --db replay.sqlite3 --host 127.0.0.1`.
+console with `agentmirage admin --db replay.sqlite3 --host 127.0.0.1`.
 
 ## See the console first
 
@@ -181,10 +181,10 @@ Check one client: `agentmirage crawlers --check "<User-Agent>" <IP>`.
 
 ## The console
 
-`agentmirage admin` serves the WAF console: an overview with a world map of where scored clients
-come from, a searchable event log with quick filters and one-click **CSV / JSONL export**, one page
+`agentmirage admin` serves the console: an overview with a dot map of where scored clients
+come from (one dot per client), a searchable event log with quick filters and one-click **CSV / JSONL export**, one page
 per client, rules, bots, proposals, the game trap, an in-console **Knowledge base (`/kb`)** with
-visual integration playbooks, and settings. It is also where you change things
+integration guides, and settings. It is also where you change things
 without a restart: block or observe mode, the allow list, blocking an address by hand or resetting
 its score, turning rules off per site, the bot policy per site, which crawlers pass, and **real-time
 Syslog / SIEM export**. Changes go to `settings.json` next to the database, the proxy applies them
@@ -208,7 +208,7 @@ The map uses country outlines from Natural Earth (public domain; `tools/build_wo
 
 ## SIEM, Syslog and firewall feeds
 
-* **Real-time Syslog export:** stream every scored WAF event over **UDP** or **TCP** in **CEF**,
+* **Real-time Syslog export:** stream every scored event over **UDP** or **TCP** in **CEF**,
   **RFC 5424** or **JSON** format to Splunk, Wazuh, Graylog, QRadar, ELK or rsyslog. Configure it
   live from **Settings & SIEM** (including a *Send test event* button), in YAML (`syslog:`), or via
   `AGENTMIRAGE_SYSLOG_HOST`, `AGENTMIRAGE_SYSLOG_PORT`, `AGENTMIRAGE_SYSLOG_PROTO`,

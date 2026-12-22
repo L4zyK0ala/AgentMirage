@@ -283,7 +283,7 @@ def summary(db: sqlite3.Connection, hours: int) -> dict[str, Any]:
         "SELECT site, COUNT(DISTINCT ip) AS clients, COUNT(*) AS events FROM events WHERE ts >= ? GROUP BY site",
         (since,))]
     recent = [dict(r) for r in db.execute(
-        """SELECT ts, site, ip, method, path, status, ua, country, scored, points, level, category
+        """SELECT ts, site, ip, method, path, status, ua, country, hits, scored, points, level, category
              FROM events WHERE ts >= ? ORDER BY ts DESC, id DESC LIMIT 100""", (since,))]
     return {
         "hours": hours,
@@ -349,12 +349,16 @@ def soc(db: sqlite3.Connection, hours: int, now: float | None = None) -> dict[st
 # ------------------------------------------------------------------ console pages (read-only)
 
 def countries(db: sqlite3.Connection, hours: int, now: float | None = None) -> list[dict[str, Any]]:
-    """Per country: distinct clients and scored events in the range (for the map)."""
+    """Per country: distinct clients (also by the worst level each reached) and scored events in the range."""
     since = int((time.time() if now is None else now) - hours * 3600)
+    rank = LEVEL_RANK_SQL.format(c="level")
     return [dict(r) for r in db.execute(
-        """SELECT COALESCE(NULLIF(country, ''), '??') AS country, COUNT(DISTINCT ip) AS clients, COUNT(*) AS events,
-                  SUM(status = 403) AS refused
-             FROM events WHERE ts >= ? GROUP BY 1 ORDER BY clients DESC, events DESC""", (since,))]
+        f"""SELECT country, COUNT(*) AS clients, SUM(n) AS events, SUM(refused) AS refused, SUM(worst = 3) AS block,
+                   SUM(worst = 2) AS suspect, SUM(worst = 1) AS watch, SUM(worst = 0) AS none
+              FROM (SELECT COALESCE(NULLIF(country, ''), '??') AS country, ip, COUNT(*) AS n,
+                           SUM(status = 403) AS refused, MAX({rank}) AS worst
+                      FROM events WHERE ts >= ? GROUP BY 1, 2)
+             GROUP BY 1 ORDER BY clients DESC, events DESC""", (since,))]  # noqa: S608
 
 
 def traffic(db: sqlite3.Connection, days: int = 14, now: float | None = None) -> list[dict[str, Any]]:

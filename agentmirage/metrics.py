@@ -31,7 +31,7 @@ def render(db: sqlite3.Connection, *, mode: str = "observe", manual_blocks: int 
 
     # Scored events by level and category (all retained)
     lines += [
-        "# HELP agentmirage_events_total Total retained scored WAF events.",
+        "# HELP agentmirage_events_total Total retained scored events.",
         "# TYPE agentmirage_events_total counter",
     ]
     for r in db.execute("SELECT level, COALESCE(category, 'unknown') AS cat, COUNT(*) AS n FROM events GROUP BY 1, 2"):

@@ -13,8 +13,8 @@ from unittest import mock
 from aiohttp import web
 from aiohttp.test_utils import AioHTTPTestCase, TestServer
 
-from agentmirage import console, proxy
-from agentmirage.store import connect, soc, summary, traffic
+from agentmirage import pages, proxy
+from agentmirage.store import connect, countries, refused, soc, summary, traffic
 
 BROWSER = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36"
 LANG = {"Accept-Language": "tr-TR,tr;q=0.9,en;q=0.8"}     # every real browser sends it (client.spoofed_browser)
@@ -557,14 +557,18 @@ class AdminPage(unittest.TestCase):
             now = __import__("time").time()
             from agentmirage.i18n import set_lang
             set_lang("tr")
-            page = console.render(s, soc(db, 24, now), mode="observe", sites=["blog"], now=now)
+            def overview(mode):
+                ctx = pages.Ctx(path="/", query={}, token="t", mode=mode, now=now)
+                return pages.overview(ctx, s, soc(db, 24, now), countries(db, 24, now), refused(db, 24, now), 0)
+            page = overview("observe")
             set_lang("en")
-            self.assertIn("OBSERVE MODE", console.render(s, soc(db, 24, now), mode="observe", sites=[], now=now))
+            self.assertIn("Observing only", overview("observe"))
+            self.assertIn("Blocking", overview("block"))
             set_lang("tr")
             self.assertNotIn("<script>alert", page)
             self.assertNotIn("<img src=x", page)
             self.assertIn("&lt;script&gt;", page)
-            self.assertIn("İZLEME MODU", page)
+            self.assertIn("Yalnız izleme", page)
             self.assertNotIn("<script", page)
             self.assertEqual(s["levels"]["suspect"], 1)
             json.dumps(s)  # the API serialises it

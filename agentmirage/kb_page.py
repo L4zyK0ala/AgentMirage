@@ -1,90 +1,68 @@
-"""In-console Knowledge Base (/kb): step-by-step integration playbooks with visual SVG mockups.
+"""The Knowledge Base (/kb): how AgentMirage connects to what you already run, one guide per product.
 
-Zero JavaScript, strict CSP compatible: every visual screen preview and architecture diagram is
-inline SVG, and every command/URL is pre-filled with the console's current address so operators
-can copy and paste directly.
+Laid out like documentation: the guides on the left, one of them (or the introduction) on the right. No JavaScript;
+addresses in the values and commands are already those of this console, and a click selects the whole value to copy.
 """
 
 from __future__ import annotations
 
 from typing import Any
+from urllib.parse import urlencode
 
 from .console import _e
 from .i18n import t
 from .pages import Ctx, shell
 
 
-# -------------------------------------------------------------------------------------- SVG visual mockups
+def _flow_svg() -> str:
+    """Where AgentMirage sits: behind the WAF, in front of the sites, reporting back to both."""
+    def box(x: int, y: int, title: str, sub: str, cls: str = "") -> str:
+        return (f'<g class="{cls}"><rect x="{x}" y="{y}" width="156" height="56" rx="6"/>'
+                f'<text x="{x + 78}" y="{y + 24}">{_e(title)}</text><text class="s" x="{x + 78}" y="{y + 42}">{_e(sub)}</text></g>')
 
-def _arch_svg() -> str:
-    """High-level integration architecture diagram (Inline Verdict, Pull Feed, Push Webhook, Syslog)."""
-    return """<svg class="kb-svg" viewBox="0 0 820 195" role="img" aria-label="AgentMirage integration architecture">
-<rect x="0" y="0" width="820" height="195" rx="8" fill="#0f172a"/>
-<!-- Center hub -->
-<rect x="295" y="42" width="230" height="110" rx="10" fill="#131c31" stroke="#38bdf8" stroke-width="1.6"/>
-<text x="410" y="72" text-anchor="middle" fill="#f8fafc" font-size="13" font-weight="700" font-family="monospace">AGENTMIRAGE</text>
-<text x="410" y="92" text-anchor="middle" fill="#38bdf8" font-size="10" font-family="monospace">WAF · Deception · Scoring</text>
-<rect x="315" y="106" width="90" height="24" rx="5" fill="#1e293b" stroke="#334155"/>
-<text x="360" y="122" text-anchor="middle" fill="#cbd5e1" font-size="9.5" font-family="monospace">Proxy :8080</text>
-<rect x="415" y="106" width="90" height="24" rx="5" fill="#1e293b" stroke="#334155"/>
-<text x="460" y="122" text-anchor="middle" fill="#cbd5e1" font-size="9.5" font-family="monospace">Admin :8140</text>
-
-<!-- Left: Inline Verdict -->
-<rect x="22" y="24" width="205" height="62" rx="8" fill="#1e293b" stroke="#475569"/>
-<text x="36" y="46" fill="#38bdf8" font-size="9.5" font-weight="700" font-family="monospace">INLINE VERDICT (:8081)</text>
-<text x="36" y="64" fill="#e2e8f0" font-size="10.5" font-family="sans-serif">nginx · Caddy · Traefik · K8s · Envoy</text>
-<line x1="227" y1="55" x2="295" y2="75" stroke="#38bdf8" stroke-width="1.6" stroke-dasharray="4 3"/>
-
-<!-- Left bottom: Pull Feeds -->
-<rect x="22" y="108" width="205" height="62" rx="8" fill="#1e293b" stroke="#475569"/>
-<text x="36" y="130" fill="#22c55e" font-size="9.5" font-weight="700" font-family="monospace">PULL BLOCKLIST (/feed/*)</text>
-<text x="36" y="148" fill="#e2e8f0" font-size="10.5" font-family="sans-serif">FortiGate · Palo Alto · pfSense · nft</text>
-<line x1="227" y1="139" x2="295" y2="118" stroke="#22c55e" stroke-width="1.6"/>
-
-<!-- Right top: Push Webhook -->
-<rect x="593" y="24" width="205" height="62" rx="8" fill="#1e293b" stroke="#475569"/>
-<text x="607" y="46" fill="#f59e0b" font-size="9.5" font-weight="700" font-family="monospace">PUSH WEBHOOK (HMAC)</text>
-<text x="607" y="64" fill="#e2e8f0" font-size="10.5" font-family="sans-serif">Cloudflare · AWS WAF · n8n · SOAR</text>
-<line x1="525" y1="75" x2="593" y2="55" stroke="#f59e0b" stroke-width="1.6"/>
-
-<!-- Right bottom: Syslog SIEM -->
-<rect x="593" y="108" width="205" height="62" rx="8" fill="#1e293b" stroke="#475569"/>
-<text x="607" y="130" fill="#f43f5e" font-size="9.5" font-weight="700" font-family="monospace">SYSLOG / CEF / JSON</text>
-<text x="607" y="148" fill="#e2e8f0" font-size="10.5" font-family="sans-serif">Wazuh · Splunk · Graylog · QRadar</text>
-<line x1="525" y1="118" x2="593" y2="139" stroke="#f43f5e" stroke-width="1.6"/>
-</svg>"""
+    def arrow(d: str, head: str, cls: str = "") -> str:
+        return f'<path class="{cls}" d="{d}"/><path d="{head}"/>'
+    label = t("Visitors pass your WAF, then AgentMirage, then reach your site. AgentMirage sends the blocklist back to "
+              "the WAF and events to the SIEM.",
+              "Ziyaretçiler önce WAF'ınızdan, sonra AgentMirage'dan geçip sitenize ulaşır. AgentMirage engel listesini "
+              "WAF'a, olayları SIEM'e gönderir.")
+    return (f'<svg class="flow" viewBox="0 0 860 200" role="img" aria-label="{_e(label)}">'
+            + box(1, 8, t("Visitors", "Ziyaretçiler"), t("people, bots, agents", "insan, bot, ajan"))
+            + box(235, 8, t("Your WAF or CDN", "WAF'ınız ya da CDN"), t("known attacks", "bilinen saldırılar"))
+            + box(469, 8, "AgentMirage", t("AI agents, traps", "YZ ajanları, tuzaklar"), "us")
+            + box(703, 8, t("Your site", "Siteniz"), t("app or API", "uygulama ya da API"))
+            + box(469, 140, "SIEM / SOAR", t("optional", "isteğe bağlı"))
+            + arrow("M157 36H229", "M223 31l6 5-6 5") + arrow("M391 36H463", "M457 31l6 5-6 5") + arrow("M625 36H697", "M691 31l6 5-6 5")
+            + arrow("M508 64V104H313V70", "M308 76l5-6 5 6", "opt") + arrow("M570 64V134", "M565 128l5 6 5-6", "opt")
+            + f'<text class="s" x="410" y="122">{t("blocklist", "engel listesi")}</text>'
+            + f'<text class="s" x="604" y="104">{t("events", "olaylar")}</text></svg>')
 
 
-def _mockup(title: str, breadcrumb: str, rows: list[tuple[str, str]], accent: str = "#3b82f6",
-            action_label: str = "OK / Apply") -> str:
-    """Crisp dark-obsidian SVG UI screen preview showing which fields to fill in a 3rd-party console."""
-    y = 66
-    fields = []
-    for k, v in rows:
-        fields.append(
-            f'<text x="18" y="{y + 13}" fill="#7b8799" font-size="9.5" font-family="sans-serif">{_e(k)}</text>'
-            f'<rect x="148" y="{y}" width="254" height="20" rx="4" fill="#0d1017" stroke="#2c3548"/>'
-            f'<text x="156" y="{y + 13}" fill="#e2e8f0" font-size="9.5" font-family="monospace">{_e(v[:36])}</text>'
-        )
-        y += 27
-    h = y + 34
-    return (
-        f'<svg class="kb-svg" viewBox="0 0 420 {h}" role="img" aria-label="{_e(title)}">'
-        f'<rect x="0" y="0" width="420" height="{h}" rx="8" fill="#11141b" stroke="#2c3548"/>'
-        f'<rect x="0" y="0" width="420" height="30" rx="8" fill="#0a0c10"/>'
-        f'<rect x="0" y="22" width="420" height="8" fill="#0a0c10"/>'
-        f'<circle cx="14" cy="15" r="3.5" fill="#ef4444"/><circle cx="26" cy="15" r="3.5" fill="#f59e0b"/><circle cx="38" cy="15" r="3.5" fill="#22c55e"/>'
-        f'<text x="52" y="18.5" fill="#f1f5f9" font-size="10" font-weight="600" font-family="sans-serif">{_e(title)}</text>'
-        f'<rect x="0" y="30" width="420" height="24" fill="#161b24"/>'
-        f'<text x="16" y="45" fill="#9aa4b2" font-size="9" font-family="monospace">{_e(breadcrumb)}</text>'
-        f'{"".join(fields)}'
-        f'<rect x="318" y="{y + 4}" width="84" height="22" rx="5" fill="{accent}"/>'
-        f'<text x="360" y="{y + 18}" text-anchor="middle" fill="#ffffff" font-size="9.5" font-weight="600" font-family="sans-serif">{_e(action_label)}</text>'
-        f'</svg>'
-    )
+# -------------------------------------------------------------------------------------- ways to connect
+
+def _groups() -> list[tuple[str, str]]:
+    return [("firewall", t("Firewalls", "Güvenlik duvarları")), ("waf", t("Cloud WAFs", "Bulut WAF'ları")),
+            ("lb", t("Load balancers and Kubernetes", "Yük dengeleyici ve Kubernetes")), ("siem", t("SIEM and SOAR", "SIEM ve SOAR"))]
 
 
-# -------------------------------------------------------------------------------------- Playbook entries
+def _methods() -> dict[str, tuple[str, str]]:
+    return {
+        "pull": (t("Blocklist feed", "Engel listesi"),
+                 t("The device downloads the list of blocked addresses every few minutes and refuses them itself.",
+                   "Cihaz, engellenen adreslerin listesini birkaç dakikada bir indirir ve onları kendisi reddeder.")),
+        "sync": (t("Sync script", "Eşitleme betiği"),
+                 t("A script from contrib/bouncers copies the same list into a product that can not download it.",
+                   "contrib/bouncers altındaki bir betik, aynı listeyi kendisi indiremeyen ürüne kopyalar.")),
+        "inline": (t("Verdict for each request", "Her istek için karar"),
+                   t("The load balancer asks AgentMirage before it passes a request on.",
+                     "Yük dengeleyici, isteği iletmeden önce AgentMirage'a sorar.")),
+        "push": (t("Syslog and webhook", "Syslog ve webhook"),
+                 t("AgentMirage sends events, and a signed message at each block, as they happen.",
+                   "AgentMirage olayları ve her engelde imzalı bir mesajı anında gönderir.")),
+    }
+
+
+# -------------------------------------------------------------------------------------- guides
 
 def _guides(base: str) -> list[dict[str, Any]]:
     feed_v4 = f"{base}/feed/blocked-v4.txt?token=YOUR_TOKEN"
@@ -92,16 +70,13 @@ def _guides(base: str) -> list[dict[str, Any]]:
     feed_ng = f"{base}/feed/blocked.nginx"
     return [
         {
-            "id": "fortigate", "cat": "firewall", "badge": "PULL FEED", "badge_cls": "ok",
-            "title": "FortiGate (External Threat Feed)",
-            "summary": t("Automatically block AgentMirage attackers at the FortiGate perimeter policy.",
-                         "AgentMirage'ın engellediği saldırganları FortiGate çevre kuralında otomatik kesin."),
-            "mockup": _mockup(
-                "FortiGate · Threat Feeds", "Security Fabric › External Connectors › IP Address",
-                [("Name", "AgentMirage-Blocked-v4"), ("URI", feed_v4), ("HTTP Auth", "Token in URL / Header"),
-                 ("Refresh Rate", "5 minutes"), ("Action in Policy", "DENY (Top priority)")],
-                accent="#dc2626", action_label="Save & Apply",
-            ),
+            "id": "fortigate", "cat": "firewall", "how": "pull",
+            "title": "FortiGate",
+            "summary": t("FortiGate reads the blocklist as an external threat feed and drops those addresses at the perimeter.",
+                         "FortiGate engel listesini dış tehdit kaynağı olarak okur ve bu adresleri ağın girişinde keser."),
+            "where": "Security Fabric › External Connectors › IP Address",
+            "fields": [("Name", "AgentMirage-Blocked-v4"), ("URI", feed_v4), 
+                 ("Refresh Rate", "5 minutes"), ("Policy action", "DENY")],
             "steps": [
                 t("Set AGENTMIRAGE_FEED_TOKEN in your admin container environment.",
                   "Admin konteyner ortamında AGENTMIRAGE_FEED_TOKEN değişkenini tanımlayın."),
@@ -109,22 +84,19 @@ def _guides(base: str) -> list[dict[str, Any]]:
                   "FortiGate arayüzünde: Security Fabric → External Connectors → Create New → Threat Feeds → IP Address."),
                 t("Paste the IPv4 feed URL (add &category=ai_framework,attacker to block only high-confidence attacks).",
                   "IPv4 besleme adresini yapıştırın (yalnızca yüksek güvenli saldırılar için &category=ai_framework,attacker ekleyin)."),
-                t("Set Refresh Rate to 5 minutes and attach the feed as Source in a top-priority DENY Firewall Policy.",
+                t("Set Refresh Rate to 5 minutes and attach the feed as Source in a DENY policy at the top of the list.",
                   "Yenileme süresini 5 dakika yapın ve en üst sıradaki DENY Firewall Policy kuralında Source olarak seçin."),
             ],
             "code": f"# Test feed reachability from FortiGate / jump host:\ncurl -i \"{feed_v4}\"\n# IPv6 (optional separate connector):\ncurl -i \"{feed_v6}\"",
         },
         {
-            "id": "paloalto", "cat": "firewall", "badge": "PULL FEED", "badge_cls": "ok",
-            "title": "Palo Alto NGFW (External Dynamic List — EDL)",
-            "summary": t("Consume live IPv4/IPv6 blocklists in PAN-OS Security Policies with 5-minute refresh.",
-                         "PAN-OS Güvenlik Kurallarında 5 dakikalık yenileme ile canlı IPv4/IPv6 engelli listesi kullanın."),
-            "mockup": _mockup(
-                "PAN-OS · External Dynamic List", "Objects › External Dynamic Lists › Add",
-                [("Name", "EDL-AgentMirage-v4"), ("Type", "IP List"), ("Source", feed_v4),
-                 ("Check for Updates", "Every Five Minutes"), ("Security Policy", "Source=EDL → Drop")],
-                accent="#ea580c", action_label="Commit",
-            ),
+            "id": "paloalto", "cat": "firewall", "how": "pull",
+            "title": "Palo Alto",
+            "summary": t("PAN-OS reads the blocklist as an External Dynamic List (EDL) and refreshes it every five minutes.",
+                         "PAN-OS engel listesini External Dynamic List (EDL) olarak okur ve beş dakikada bir yeniler."),
+            "where": "Objects › External Dynamic Lists › Add",
+            "fields": [("Name", "EDL-AgentMirage-v4"), ("Type", "IP List"), ("Source", feed_v4),
+                 ("Check for Updates", "Every Five Minutes"), ("Policy action", "Drop")],
             "steps": [
                 t("Go to Objects → External Dynamic Lists → Add and set Type to IP List.",
                   "Objects → External Dynamic Lists → Add yoluna gidin ve Type alanını IP List seçin."),
@@ -136,16 +108,13 @@ def _guides(base: str) -> list[dict[str, Any]]:
             "code": f"# PAN-OS EDL URL (supports ETag / 304 Not Modified):\n{feed_v4}",
         },
         {
-            "id": "pfsense", "cat": "firewall", "badge": "PULL FEED", "badge_cls": "ok",
-            "title": "pfSense / OPNsense (URL Table Alias)",
-            "summary": t("Block attackers at the WAN interface using a native URL Table (IPs) alias.",
-                         "Yerleşik URL Table (IPs) takma adıyla saldırganları doğrudan WAN arayüzünde engelleyin."),
-            "mockup": _mockup(
-                "OPNsense / pfSense · Aliases", "Firewall › Aliases › Add",
-                [("Name", "AgentMirage_Blocked"), ("Type", "URL Table (IPs)"), ("Content URL", feed_v4),
-                 ("Refresh Frequency", "0.05 days (72 min)"), ("WAN Rule", "Block · Source=Alias")],
-                accent="#0284c7", action_label="Apply",
-            ),
+            "id": "pfsense", "cat": "firewall", "how": "pull",
+            "title": t("pfSense and OPNsense", "pfSense ve OPNsense"),
+            "summary": t("A URL Table (IPs) alias downloads the blocklist; one rule on the WAN interface refuses it.",
+                         "URL Table (IPs) takma adı engel listesini indirir, WAN arayüzündeki tek kural bu adresleri reddeder."),
+            "where": "Firewall › Aliases › Add",
+            "fields": [("Name", "AgentMirage_Blocked"), ("Type", "URL Table (IPs)"), ("Content URL", feed_v4),
+                 ("Refresh Frequency", "0.05"), ("WAN rule", "Block, Source = AgentMirage_Blocked")],
             "steps": [
                 t("Open Firewall → Aliases → Add, choose Type = URL Table (IPs).",
                   "Firewall → Aliases → Add bölümünü açın ve Type = URL Table (IPs) seçin."),
@@ -157,16 +126,13 @@ def _guides(base: str) -> list[dict[str, Any]]:
             "code": f"# Feed URL for pfSense / OPNsense URL Table Alias:\n{feed_v4}",
         },
         {
-            "id": "cloudflare", "cat": "waf", "badge": "SYNC + WEBHOOK", "badge_cls": "warn",
-            "title": "Cloudflare WAF (Custom IP List)",
-            "summary": t("Drop blocked IPs at Cloudflare's edge before traffic ever reaches your origin.",
-                         "Engellenen IP'leri trafik sunucunuza bile ulaşmadan Cloudflare kenar ağında (edge) düşürün."),
-            "mockup": _mockup(
-                "Cloudflare · WAF Custom Rule", "Security › WAF › Custom rules › Create",
-                [("Rule name", "Block AgentMirage IPs"), ("Field", "IP Source Address"),
+            "id": "cloudflare", "cat": "waf", "how": "sync",
+            "title": "Cloudflare WAF",
+            "summary": t("A small script copies the blocklist into a Cloudflare IP list; one custom rule refuses it at the edge, before your origin.",
+                         "Küçük bir betik engel listesini Cloudflare IP listesine kopyalar; tek bir özel kural bu adresleri sunucunuza ulaşmadan reddeder."),
+            "where": "Security › WAF › Custom rules › Create",
+            "fields": [("Rule name", "Block AgentMirage IPs"), ("Field", "IP Source Address"),
                  ("Operator", "is in list"), ("Value", "$agentmirage_blocked"), ("Action", "Block")],
-                accent="#f59e0b", action_label="Deploy",
-            ),
             "steps": [
                 t("In Cloudflare: Manage Account → Configurations → Lists → Create IP list named agentmirage_blocked.",
                   "Cloudflare'de: Manage Account → Configurations → Lists → agentmirage_blocked adında bir IP listesi oluşturun."),
@@ -180,16 +146,13 @@ def _guides(base: str) -> list[dict[str, Any]]:
                      "python3 contrib/bouncers/cloudflare-sync.py"),
         },
         {
-            "id": "awswaf", "cat": "waf", "badge": "SYNC SCRIPT", "badge_cls": "warn",
-            "title": "AWS WAFv2 (ALB / CloudFront IPSet)",
-            "summary": t("Keep AWS WAFv2 IPv4 and IPv6 IPSets synchronized with AgentMirage blocks.",
-                         "AWS WAFv2 IPv4 ve IPv6 IPSet listelerini AgentMirage engelleriyle senkronize tutun."),
-            "mockup": _mockup(
-                "AWS WAF · Web ACL Rule", "WAF & Shield › Web ACLs › Add rule",
-                [("Rule name", "AgentMirage-Block"), ("IP set (v4)", "agentmirage-v4"),
-                 ("IP set (v6)", "agentmirage-v6"), ("Scope", "REGIONAL / CLOUDFRONT"), ("Action", "Block")],
-                accent="#d97706", action_label="Save Rule",
-            ),
+            "id": "awswaf", "cat": "waf", "how": "sync",
+            "title": "AWS WAF",
+            "summary": t("A small script keeps two AWS WAFv2 IP sets, one for IPv4 and one for IPv6, equal to the blocklist.",
+                         "Küçük bir betik, biri IPv4 biri IPv6 için iki AWS WAFv2 IP kümesini engel listesiyle aynı tutar."),
+            "where": "WAF & Shield › Web ACLs › Add rule",
+            "fields": [("Rule name", "AgentMirage-Block"), ("IP set (v4)", "agentmirage-v4"),
+                 ("IP set (v6)", "agentmirage-v6"), ("Scope", "REGIONAL (ALB) or CLOUDFRONT"), ("Action", "Block")],
             "steps": [
                 t("Create agentmirage-v4 (IPv4) and agentmirage-v6 (IPv6) IPSets in AWS WAFv2 and attach a Block rule.",
                   "AWS WAFv2'de agentmirage-v4 (IPv4) ve agentmirage-v6 (IPv6) IPSet'lerini oluşturup Block kuralına bağlayın."),
@@ -201,17 +164,13 @@ def _guides(base: str) -> list[dict[str, Any]]:
                      "python3 contrib/bouncers/aws-waf-sync.py"),
         },
         {
-            "id": "haproxy", "cat": "lb", "badge": "ZERO RELOAD", "badge_cls": "info",
-            "title": "HAProxy (Runtime API + UA Signatures)",
-            "summary": t("Update HAProxy's in-memory blocklist ACL every minute without reloading connections.",
-                         "Bağlantıları koparmadan (reload olmadan) HAProxy bellek içi ACL listesini her dakika güncelleyin."),
-            "mockup": _mockup(
-                "HAProxy · Frontend ACL", "/etc/haproxy/haproxy.cfg + Runtime Socket",
-                [("Admin Socket", "/run/haproxy/admin.sock"), ("Blocklist ACL", "src -f agentmirage-blocked.lst"),
-                 ("UA ACL", "req.hdr(user-agent) -f ua.lst"), ("Sync Method", "prepare / add / commit acl"),
-                 ("Action", "http-request deny 403")],
-                accent="#0284c7", action_label="Zero-Reload",
-            ),
+            "id": "haproxy", "cat": "lb", "how": "sync",
+            "title": "HAProxy",
+            "summary": t("A script updates the blocklist ACL in memory every minute through the runtime API, without a reload.",
+                         "Bir betik, runtime API üzerinden bellekteki ACL listesini her dakika günceller; yeniden yükleme gerekmez."),
+            "where": "/etc/haproxy/haproxy.cfg",
+            "fields": [("Admin Socket", "/run/haproxy/admin.sock"), ("Blocklist ACL", "src -f agentmirage-blocked.lst"),
+                 ("UA ACL", "req.hdr(user-agent) -f ua.lst"), ("Action", "http-request deny 403")],
             "steps": [
                 t("Export static User-Agent signatures once with agentmirage export haproxy.",
                   "Statik User-Agent imzalarını bir kez agentmirage export haproxy ile dışa aktarın."),
@@ -225,17 +184,14 @@ def _guides(base: str) -> list[dict[str, Any]]:
                      "  bash contrib/bouncers/haproxy-sync.sh"),
         },
         {
-            "id": "nginx", "cat": "lb", "badge": "INLINE + GEO", "badge_cls": "info",
-            "title": "nginx / OpenResty / Kubernetes & Envoy",
-            "summary": t("Use /feed/blocked.nginx geo include, or inline --verdict-port for K8s Ingress & Envoy ext_authz.",
-                         "/feed/blocked.nginx geo dosyası veya K8s Ingress / Envoy ext_authz için satır içi --verdict-port kullanın."),
-            "mockup": _mockup(
-                "nginx / K8s Ingress / Envoy", "Inline Verdict (:8081) or Geo Blocklist",
-                [("Verdict URL", "http://agentmirage:8081/verdict"), ("K8s Annotation", "nginx.ingress.../auth-url"),
+            "id": "nginx", "cat": "lb", "how": "inline",
+            "title": "nginx, Kubernetes, Envoy",
+            "summary": t("nginx can include the blocklist as a geo file. Kubernetes Ingress and Envoy can ask AgentMirage about every request instead.",
+                         "nginx engel listesini geo dosyası olarak ekleyebilir. Kubernetes Ingress ve Envoy ise her isteği AgentMirage'a sorabilir."),
+            "where": t("nginx.conf, Ingress annotations or an Envoy filter", "nginx.conf, Ingress ek açıklamaları ya da Envoy filtresi"),
+            "fields": [("Verdict URL", "http://agentmirage:8081/verdict"), ("K8s Annotation", "nginx.ingress.kubernetes.io/auth-url"),
                  ("Envoy Filter", "envoy.filters.http.ext_authz"), ("Failure Mode", "failure_mode_allow: true"),
                  ("Geo Feed", feed_ng)],
-                accent="#16a34a", action_label="Apply YAML",
-            ),
             "steps": [
                 t("For nginx geo blocking: pull /feed/blocked.nginx (ETag-cached) and include it in a geo {} block.",
                   "nginx geo engelleme için: /feed/blocked.nginx çıktısını çekip geo {} bloğuna dahil edin."),
@@ -250,17 +206,14 @@ def _guides(base: str) -> list[dict[str, Any]]:
                      "# K8s / Envoy manifests: contrib/k8s/nginx-ingress.yaml & envoy-ext-authz.yaml"),
         },
         {
-            "id": "nftables", "cat": "firewall", "badge": "KERNEL DROP", "badge_cls": "ok",
-            "title": "Linux Host Firewall (nftables L3/L4)",
-            "summary": t("Drop blocked IPv4/IPv6 addresses in the Linux kernel before packets reach nginx or Python.",
-                         "Engellenen IPv4/IPv6 adreslerini paketler nginx veya Python'a ulaşmadan Linux çekirdeğinde düşürün."),
-            "mockup": _mockup(
-                "Linux nftables · inet agentmirage", "Kernel Netfilter › input hook (priority -10)",
-                [("IPv4 Set", "@blocked_v4 (flags interval)"), ("IPv6 Set", "@blocked_v6 (flags interval)"),
-                 ("Feed Cache", "ETag / 304 Not Modified"), ("Action", "ip saddr @blocked_v4 drop"),
-                 ("Schedule", "cron / systemd timer (1–2 min)")],
-                accent="#0f172a", action_label="Active",
-            ),
+            "id": "nftables", "cat": "firewall", "how": "sync",
+            "title": "Linux (nftables)",
+            "summary": t("A script loads the blocklist into two nftables sets, so the kernel drops the packets before any service sees them.",
+                         "Bir betik engel listesini iki nftables kümesine yükler; paketleri hiçbir servise ulaşmadan çekirdek düşürür."),
+            "where": "table inet agentmirage",
+            "fields": [("IPv4 Set", "@blocked_v4"), ("IPv6 Set", "@blocked_v6"),
+                 ("Action", "ip saddr @blocked_v4 drop"),
+                 ("Schedule", "cron or a systemd timer, every 1–2 minutes")],
             "steps": [
                 t("Run contrib/bouncers/nftables-sync.sh as root (idempotently creates table inet agentmirage).",
                   "contrib/bouncers/nftables-sync.sh betiğini root olarak çalıştırın (inet agentmirage tablosunu otomatik kurar)."),
@@ -271,17 +224,14 @@ def _guides(base: str) -> list[dict[str, Any]]:
                      "  sudo bash contrib/bouncers/nftables-sync.sh"),
         },
         {
-            "id": "siem", "cat": "siem", "badge": "SYSLOG + WEBHOOK", "badge_cls": "crit",
-            "title": "Wazuh / Splunk / Graylog / SOAR (Syslog & Webhook)",
-            "summary": t("Stream CEF/RFC 5424/JSON over Syslog for SIEM correlation and HMAC webhooks for instant SOAR actions.",
-                         "SIEM korelasyonu için CEF/RFC 5424/JSON Syslog akışı ve anlık SOAR aksiyonları için HMAC webhook kullanın."),
-            "mockup": _mockup(
-                "Settings & SIEM · Real-Time Export", "AgentMirage › Settings & SIEM",
-                [("Syslog Format", "CEF (Wazuh/Splunk) or JSON (ELK)"), ("Transport", "UDP 514 or TCP 1514"),
-                 ("Wazuh Rules", "100910 (Block) · 100912 (AI FW)"), ("Webhook Event", "ip.blocked / ip.unblocked"),
+            "id": "siem", "cat": "siem", "how": "push",
+            "title": "Wazuh, Splunk, Graylog, SOAR",
+            "summary": t("Scored events go to your SIEM over syslog as they happen; a signed webhook tells your SOAR about each block.",
+                         "Puan alan olaylar anında syslog ile SIEM'e gider; imzalı webhook her engeli SOAR aracınıza bildirir."),
+            "where": t("AgentMirage › Settings & SIEM", "AgentMirage › Ayarlar ve SIEM"),
+            "fields": [("Syslog Format", "CEF (Wazuh/Splunk) or JSON (ELK)"), ("Transport", "UDP 514 or TCP 1514"),
+                 ("Wazuh Rules", "100910 (block), 100912 (AI framework)"), ("Webhook Event", "ip.blocked, ip.unblocked"),
                  ("Signature", "X-AgentMirage-Signature: sha256=...")],
-                accent="#dc2626", action_label="Send Test",
-            ),
             "steps": [
                 t("Configure Syslog in Settings & SIEM → Syslog / SIEM export and verify with Send test event.",
                   "Ayarlar ve SIEM → Syslog / SIEM dışa aktarımı bölümünden hedefi kaydedip Test olayı gönder ile doğrulayın."),
@@ -297,49 +247,78 @@ def _guides(base: str) -> list[dict[str, Any]]:
     ]
 
 
-def kb_page(ctx: Ctx, base_url: str, cat: str = "") -> str:
-    cats = [
-        ("", t("All integrations", "Tüm entegrasyonlar")),
-        ("firewall", t("Firewalls", "Güvenlik duvarları")),
-        ("waf", t("Cloud WAFs", "Bulut WAF'ları")),
-        ("lb", t("Load balancers & K8s", "Yük dengeleyici ve K8s")),
-        ("siem", t("SIEM & SOAR", "SIEM ve SOAR")),
-    ]
-    tabs = (
-        '<div class="qchips" style="border-radius:10px;border:1px solid var(--line);margin-bottom:16px">'
-        + '<span class="muted" style="font-weight:600">' + t("Category:", "Kategori:") + '</span>'
-        + "".join(
-            f'<a class="qchip{" on" if cat == k else ""}" href="/kb{"?cat=" + k if k else ""}">{_e(lbl)}</a>'
-            for k, lbl in cats)
-        + f'<span class="spacer"><a class="btn small" href="/settings">{t("Configure Syslog & Webhook →", "Syslog ve Webhook Ayarları →")}</a></span>'
-        + '</div>'
-    )
+def _link(guide_id: str = "") -> str:
+    return "/kb" + ("?" + urlencode({"guide": guide_id}) if guide_id else "")
 
-    guides = [g for g in _guides(base_url) if not cat or g["cat"] == cat]
-    cards = []
-    for g in guides:
-        steps_html = "".join(f"<li>{_e(s)}</li>" for s in g["steps"])
-        cards.append(
-            f'<article class="panel kb-card" id="{_e(g["id"])}">'
-            f'<h2>{_e(g["title"])}<small><span class="kb-badge {g["badge_cls"]}">{_e(g["badge"])}</span></small></h2>'
-            f'<div class="kb-body">'
-            f'<div class="kb-left">'
-            f'<p class="kb-sum">{_e(g["summary"])}</p>'
-            f'<ol class="kb-steps">{steps_html}</ol>'
-            f'<pre class="kb-code"><code>{_e(g["code"])}</code></pre>'
-            f'</div>'
-            f'<div class="kb-right">{g["mockup"]}</div>'
-            f'</div></article>'
-        )
 
-    arch = (
-        f'<div class="grid"><section class="panel c12"><h2>'
-        f'{t("How AgentMirage connects to your stack", "AgentMirage altyapınıza nasıl bağlanır?")}'
-        f'<small>{t("4 integration patterns · zero external dependencies", "4 entegrasyon modeli · harici bağımlılık yok")}</small>'
-        f'</h2><div class="body">{_arch_svg()}</div></section></div>'
-    )
-    body = f'{arch}{tabs}<div class="kb-list">{"".join(cards)}</div>'
+def _nav(guides: list[dict[str, Any]], current: str) -> str:
+    def item(guide_id: str, label: str) -> str:
+        return f'<a href="{_e(_link(guide_id))}"{" aria-current=page" if guide_id == current else ""}>{_e(label)}</a>'
+    blocks = [f'<div><h2>{t("Start here", "Başlangıç")}</h2>{item("", t("How it connects", "Nasıl bağlanır?"))}</div>']
+    blocks += [f'<div><h2>{_e(label)}</h2>{"".join(item(g["id"], g["title"]) for g in guides if g["cat"] == cat)}</div>'
+               for cat, label in _groups()]
+    return f'<nav class="kb-nav" aria-label="{t("Guides", "Rehberler")}">{"".join(blocks)}</nav>'
+
+
+def _intro(guides: list[dict[str, Any]], base: str) -> str:
+    methods = "".join(
+        f'<tr><td>{_e(name)}</td><td class="muted">{_e(text)}</td><td>'
+        + ", ".join(f'<a class="ipl" href="{_e(_link(g["id"]))}">{_e(g["title"])}</a>' for g in guides if g["how"] == how)
+        + "</td></tr>" for how, (name, text) in _methods().items())
+    feeds = "".join(f"<tr><td>{_e(name)}</td><td><code>{_e(base + path)}</code></td></tr>" for name, path in (
+        (t("IPv4, one per line", "IPv4, satır başına bir adres"), "/feed/blocked-v4.txt"),
+        (t("IPv6, one per line", "IPv6, satır başına bir adres"), "/feed/blocked-v6.txt"),
+        (t("nginx geo file", "nginx geo dosyası"), "/feed/blocked.nginx"),
+        (t("JSON with expiry and reason", "Süre ve nedenle birlikte JSON"), "/feed/blocked.json")))
+    return f"""<h2>{t("How AgentMirage connects", "AgentMirage nasıl bağlanır?")}</h2>
+<p class="lead">{_e(t("AgentMirage works next to the security products you already have; it does not replace them. Your WAF keeps "
+    "stopping known attacks. AgentMirage looks for automated AI agents, sends them into traps and tells the others what it found.",
+    "AgentMirage zaten kullandığınız güvenlik ürünlerinin yanında çalışır, onların yerine geçmez. Bilinen saldırıları WAF'ınız "
+    "durdurmaya devam eder. AgentMirage otomatik YZ ajanlarını arar, tuzağa çeker ve bulduklarını diğerlerine bildirir."))}</p>
+{_flow_svg()}
+<h3>{t("Four ways to connect", "Dört bağlantı yolu")}</h3>
+<div class="scroll" style="border:0"><table><thead><tr><th>{t("Way", "Yol")}</th><th>{t("What happens", "Ne olur?")}</th><th>{t("Guides", "Rehberler")}</th></tr></thead><tbody>{methods}</tbody></table></div>
+<h3>{t("Feed addresses of this console", "Bu konsolun liste adresleri")}</h3>
+<p>{_e(t("Only the addresses blocked right now are listed, and the lists are empty in observe mode. If AGENTMIRAGE_FEED_TOKEN is set, "
+    "add ?token=… or send it as a Bearer token.",
+    "Listelerde yalnız şu anda engelli adresler bulunur; izleme modunda listeler boştur. AGENTMIRAGE_FEED_TOKEN tanımlıysa "
+    "adrese ?token=… ekleyin ya da Bearer başlığıyla gönderin."))}</p>
+<div class="scroll" style="border:0"><table><tbody>{feeds}</tbody></table></div>"""
+
+
+def _guide(g: dict[str, Any], guides: list[dict[str, Any]]) -> str:
+    name, text = _methods()[g["how"]]
+    fields = "".join(f"<tr><td>{_e(k)}</td><td><code>{_e(v)}</code></td></tr>" for k, v in g["fields"])
+    steps = "".join(f"<li><span>{_e(s)}</span></li>" for s in g["steps"])
+    at = guides.index(g)
+    before = f'<a href="{_e(_link(guides[at - 1]["id"]))}">{_e(guides[at - 1]["title"])}</a>' if at else (
+        f'<a href="/kb">{t("How it connects", "Nasıl bağlanır?")}</a>')
+    after = f'<a href="{_e(_link(guides[at + 1]["id"]))}">{_e(guides[at + 1]["title"])}</a>' if at + 1 < len(guides) else ""
+    settings = (f'<p><a class="btn" href="/settings">{t("Open the syslog and webhook settings", "Syslog ve webhook ayarlarını aç")}</a></p>'
+                if g["how"] == "push" else "")
+    return f"""<p class="crumb">{_e(dict(_groups())[g["cat"]])}</p>
+<h2>{_e(g["title"])}</h2>
+<p class="lead">{_e(g["summary"])}</p>
+<p class="small muted">{_e(name)}: {_e(text)}</p>
+<h3>{t("Steps", "Adımlar")}</h3>
+<ol class="steps-l">{steps}</ol>{settings}
+<h3>{t("Values", "Değerler")}</h3>
+<p class="small muted">{_e(g["where"])}</p>
+<div class="scroll" style="border:0"><table><tbody>{fields}</tbody></table></div>
+<h3>{t("Commands", "Komutlar")}</h3>
+<pre>{_e(g["code"])}</pre>
+<p class="small muted" style="margin-top:8px">{t("A click selects a whole value or command. Replace YOUR_TOKEN with your feed token.",
+    "Bir tıklama değerin ya da komutun tamamını seçer. YOUR_TOKEN yerine kendi liste anahtarınızı yazın.")}</p>
+<div class="pn"><span>{before}</span><span>{after}</span></div>"""
+
+
+def kb_page(ctx: Ctx, base_url: str, guide: str = "") -> str:
+    order = [cat for cat, _ in _groups()]
+    guides = sorted(_guides(base_url), key=lambda g: order.index(g["cat"]))       # as listed on the left
+    chosen = next((g for g in guides if g["id"] == guide), None)
+    doc = _guide(chosen, guides) if chosen else _intro(guides, base_url)
+    body = f'<div class="kb">{_nav(guides, chosen["id"] if chosen else "")}<article class="doc">{doc}</article></div>'
     return shell(ctx, "kb", t("Knowledge base", "Bilgi bankası"),
-                 t("Step-by-step firewall, load balancer, cloud WAF, and SIEM integration playbooks",
-                   "Güvenlik duvarı, yük dengeleyici, bulut WAF ve SIEM için adım adım entegrasyon rehberi"),
+                 t("Connect AgentMirage to your firewall, WAF, load balancer or SIEM",
+                   "AgentMirage'ı güvenlik duvarınıza, WAF'ınıza, yük dengeleyicinize ya da SIEM'inize bağlayın"),
                  body, ranges_on=False)

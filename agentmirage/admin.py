@@ -334,10 +334,9 @@ def make_app(db_path: str, mode: str, config_path: str | None = None, background
     async def kb_view(request: web.Request) -> web.Response:
         _, _, eff = state()
         ctx = ctx_for(request, eff)
-        cat = request.query.get("cat", "").strip()[:20]
         scheme = "https" if request.headers.get("X-Forwarded-Proto", "").lower() == "https" else request.scheme
         base = f"{scheme}://{request.host}" if request.host else "http://127.0.0.1:8140"
-        return html(kb_page.kb_page(ctx, base, cat))
+        return html(kb_page.kb_page(ctx, base, request.query.get("guide", "")[:20]))
 
     async def settings_view(request: web.Request) -> web.Response:
         _, st, eff = state()
